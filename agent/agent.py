@@ -164,7 +164,7 @@ BROAD = """Напиши только два раздела, всего до 120 
 ## Кратко
 2-3 предложения: что это за цель, кто регистратор, у кого размещена. Если открыта страница, скажи, о чём она.
 ## Выводы
-2-4 пункта: что следует из данных и отмеченных сигналов."""
+2-4 пункта: что это означает и на что обратить внимание. Это интерпретация, а не пересказ. Не повторяй список сигналов и не перечисляй сами данные — их программа добавит отдельными разделами."""
 NARROW = "Ответь только на заданный вопрос, 1-2 предложения или короткий список. Ничего не добавляй."
 
 def join(v, n=10):
@@ -222,6 +222,7 @@ def signals(calls):
 def facts(calls):
     """Точные данные для отчёта, без участия модели."""
     lines = []
+    done = {n for n, a, r in calls if not (isinstance(r, dict) and "error" in r)}
     for n, a, r in calls:
         if "error" in r:
             continue
@@ -236,16 +237,29 @@ def facts(calls):
             lines.append(f"- **{v}, сеть:** {join(r['owner'])}; {r['name']}; {r['range']}; страна: {r['country'] or 'не указана'}")
         elif n in ("domain_traffic", "sites_on_ip"):
             for site, d in r.items():
-                lines.append(f"- **{v}, {site}:** " + (d.get("error") or "; ".join(f"{k}: {join(x, 12)}" for k, x in d.items())))
+                if isinstance(d, dict) and "error" not in d and "rdap" in done and site in ("whois_com", "aliyun_whois"):
+                    d = {k: val for k, val in d.items() if k not in ("registrar", "registered", "expires")}  # rdap уже дал
+                if not d:
+                    continue
+                body = d["error"] if isinstance(d, dict) and "error" in d else "; ".join(f"{k}: {join(x, 12)}" for k, x in d.items())
+                lines.append(f"- **{v}, {site}:** {body}")
         elif n.startswith("vt_"):
             total = sum(r[k] for k in ("malicious", "suspicious", "harmless", "undetected"))
             old = r["checked"] and time.time() - time.mktime(time.strptime(r["checked"], "%Y-%m-%d")) > 30 * 86400
             lines.append(f"- **{v}, VirusTotal:** вредоносный: {r['malicious']}, подозрительный: {r['suspicious']}, всего сервисов: {total}; "
                          f"проверен {r['checked'] or 'неизвестно когда'}{' (данные старше 30 дней)' if old else ''}")
-            names = {"flagged_by": "отметили", "threat": "угроза", "name": "имя", "type": "тип", "size": "размер, байт", "first_seen": "впервые замечен",
-                     "categories": "категории", "sandboxes": "песочницы", "past_ips": "IP по истории DNS", "past_domains": "домены по истории DNS",
-                     "subdomains": "поддомены", "trackers": "трекеры"}
-            lines += [f"  - {title}: {join(r[k])}" for k, title in names.items() if r.get(k)]
+            # past_ips не показываем (дублирует историю DNS), поддомены — только если не было crtsh
+            names = {"flagged_by": "отметили", "threat": "угроза", "name": "имя", "type": "тип", "size": "размер, байт",
+                     "first_seen": "впервые замечен", "categories": "категории", "sandboxes": "песочницы",
+                     "past_domains": "другие домены на IP", "subdomains": "поддомены", "trackers": "трекеры"}
+            if "crtsh" in done:
+                names.pop("subdomains")
+            for k, title in names.items():
+                val = r.get(k)
+                if k == "past_domains" and isinstance(val, list):
+                    val = [x for x in val if not x[:1].isdigit()][:8]  # отсекаем мусорные фрагменты IP
+                if val:
+                    lines.append(f"  - {title}: {join(val)}")
         elif n == "open_page":
             lines.append(f"- **Страница:** {r['title'] or 'без заголовка'}; {r['final_url']}")
             if len(r["redirects"]) > 1:

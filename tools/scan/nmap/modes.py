@@ -246,6 +246,62 @@ MODES = {
         "-sV",
         "--script", "discovery"
     ],
+
+    # =========================
+    # ПРОФИЛИ БЕЗОПАСНОСТИ (только детект; без dos/brute/exploit)
+    # =========================
+
+    "http_vuln": [
+        "-sT", "-T3", "-p", "80,443,8080,8443", "-sV",
+        "--script", "http-vuln-* and not (dos or exploit or brute)"
+    ],
+
+    "http_headers": [
+        "-sT", "-T3", "-p", "80,443,8080,8443", "-sV",
+        "--script", "http-security-headers,http-headers,http-cookie-flags"
+    ],
+
+    "http_methods": [
+        "-sT", "-T3", "-p", "80,443,8080,8443",
+        "--script", "http-methods"
+    ],
+
+    "ssl_vuln": [
+        "-sT", "-T3", "-p", "443,8443",
+        "--script", "ssl-enum-ciphers,ssl-heartbleed,ssl-poodle,ssl-ccs-injection,ssl-dh-params"
+    ],
+
+    "smb_vuln": [
+        "-sT", "-T3", "-p", "139,445", "-sV",
+        "--script", "smb-vuln-* and not (dos or brute)"
+    ],
+
+    "dns_security": [
+        "-sT", "-T3", "-p", "53",
+        "--script", "dns-recursion,dns-nsid,dns-cache-snoop"
+    ],
+
+    "service_vuln": [
+        "-sT", "-T3", "--top-ports", "1000", "-sV",
+        "--script", "vuln and not (dos or exploit or brute)"
+    ],
+
+    "misconfig": [
+        "-sT", "-T3", "--top-ports", "1000", "-sV",
+        "--script", "default,safe"
+    ],
+
+    "backdoor": [
+        "-sT", "-T3", "--top-ports", "1000", "-sV",
+        "--script", "malware"
+    ],
+
+    # vulners (точное сопоставление версий с CVE) не входит в стандартный набор NSE,
+    # поэтому используем категорию vuln как детект известных уязвимостей
+    "cve_check": [
+        "-sT", "-T3", "--top-ports", "1000", "-sV",
+        "--script", "vuln and not (dos or exploit or brute)"
+    ],
 }
 
 

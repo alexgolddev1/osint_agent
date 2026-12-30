@@ -25,3 +25,18 @@ functions:
       - {name: ldap, description: "LDAP: rootDSE"}
       - {name: databases, description: "СУБД: MySQL, PostgreSQL, MSSQL, Mongo, Redis и др."}
       - {name: banner, description: "баннеры служб на частых портах"}
+      # HTTP / веб-безопасность
+      - {name: http_vuln, description: "известные веб-уязвимости (NSE http-vuln-*)"}
+      - {name: http_headers, description: "security headers, cookies, конфигурация HTTP"}
+      - {name: http_methods, description: "разрешённые HTTP-методы"}
+      # SSL / TLS
+      - {name: ssl_vuln, description: "известные проблемы TLS/SSL (heartbleed, poodle и др.)"}
+      # уязвимости служб
+      - {name: smb_vuln, description: "известные уязвимости SMB"}
+      - {name: dns_security, description: "конфигурация DNS и частые ошибки"}
+      - {name: service_vuln, description: "известные уязвимости сетевых служб"}
+      # конфигурация
+      - {name: misconfig, description: "небезопасные конфигурации (default+safe NSE)"}
+      - {name: backdoor, description: "признаки бэкдоров и вредоносного ПО"}
+      # CVE
+      - {name: cve_check, description: "сопоставление версий служб с известными уязвимостями, требует подтверждения"}

@@ -295,5 +295,33 @@ class T(unittest.TestCase):
             self.assertIn("внутрен", agent.execute("nmap", {"host": "192.168.88.71", "mode": "ports"}, allowed)["error"])
             self.assertIn("внутрен", agent.execute("rdap_ip", {"ip": "192.168.88.71"}, allowed)["error"])
 
+    def test_facts_dedup(self):
+        calls = [
+            ("rdap", {"domain": "a.com"}, {"registrar": ["R"], "registered": "2025", "expires": "2029", "domain": "a.com"}),
+            ("crtsh", {"domain": "a.com"}, {"total": 2, "source": "crt.sh", "names": ["x.a.com"]}),
+            ("domain_traffic", {"domain": "a.com"}, {"aliyun_whois": {"registrar": "R", "dnssec": "unsigned"},
+                                                     "aizhan": {"title": "T", "server": "nginx"}}),
+            ("vt_domain", {"domain": "a.com"}, {**self.vt_blank(), "subdomains": ["x.a.com"],
+                                                "past_ips": ["1.2.3.4"], "past_domains": ["36.167junk.a.com", "real.a.com"]}),
+        ]
+        f = agent.facts(calls)
+        self.assertIn("a.com, регистрация:", f)  # регистратор от rdap
+        self.assertNotIn("registrar: R", f)  # дубль регистратора из aliyun убран
+        self.assertIn("server: nginx", f)  # уникальное из aizhan осталось
+        self.assertNotIn("поддомены", f)  # crtsh есть → vt-поддомены скрыты
+        self.assertNotIn("IP по истории DNS", f)  # past_ips не печатаем
+        self.assertNotIn("36.167junk", f)  # мусорный фрагмент отсечён
+        self.assertIn("real.a.com", f)  # нормальный домен остался
+
+    def vt_blank(self):
+        return {"malicious": 0, "suspicious": 0, "harmless": 1, "undetected": 1, "checked": "2026-12-01"}
+
+    def test_nmap_modes_consistent(self):
+        import yaml
+        spec = yaml.safe_load((ROOT / "tools/scan/nmap/tool.yaml").read_text(encoding="utf-8"))
+        declared = [m["name"] for m in spec["functions"][0]["modes"]]
+        self.assertIn("ports", declared)
+        self.assertEqual(set(declared) - set(self.nmap().MODES), set())  # каждый режим меню определён в modes.py
+
 if __name__ == "__main__":
     unittest.main()

@@ -51,15 +51,13 @@ class T(unittest.TestCase):
         replies = iter([call("rdap", domain="a.com"), call("rdap", domain="a.com"), {"content": "готово"}])
         text, calls, _ = agent.investigate("a.com", chat=lambda m: next(replies), execute=execute, broad=False)
         self.assertEqual((text, len(calls)), ("готово", 1))
-        # при полном исследовании код просит проверить пропущенное
-        seen = []
-        replies = iter([call("dns", domain="a.com"), {"content": "всё"}])
-        def chat(m):
-            seen.append(m[-1]["content"])
-            return next(replies, {"content": "всё"})
-        agent.investigate("проверь a.com", chat=chat, execute=execute, broad=True)
-        self.assertIn("rdap для a.com", seen[2])
-        self.assertIn("shodan_internetdb для 1.2.3.4", seen[2])
+        # расследование (broad) ведёт код независимо от модели — chat вызываться не должен
+        def never(m):
+            raise AssertionError("модель не должна оркестровать широкий режим")
+        _, calls, _ = agent.investigate("проверь a.com", chat=never, execute=execute, broad=True)
+        names = {c_[0] for c_ in calls}
+        self.assertIn("rdap", names)
+        self.assertIn("rdap_ip", names)  # код сам дошёл от домена до его IP
 
     def test_subdomain_guard(self):
         with unittest.mock.patch.object(agent, "run", return_value={}):
@@ -279,7 +277,7 @@ class T(unittest.TestCase):
             allowed = agent.Allowed(agent.targets("просканируй порты scanme.nmap.org на уязвимости"))
             self.assertEqual(agent.execute("nmap", {"host": "scanme.nmap.org", "mode": "vulns"}, allowed), {})
             self.assertEqual(run.call_args.args, ("scan/nmap", "vulns", "scanme.nmap.org"))  # режим прокинут
-            self.assertEqual(run.call_args.kwargs["timeout"], 300)
+            self.assertEqual(run.call_args.kwargs["timeout"], 560)
             agent.execute("nmap", {"host": "scanme.nmap.org", "mode": "выдумка"}, allowed)
             self.assertEqual(run.call_args.args[1], "ports")  # неизвестный режим → по умолчанию
             self.assertIn("error", agent.execute("nmap", {"host": "8.8.8.8", "mode": "ports"}, allowed))

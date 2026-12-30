@@ -310,7 +310,7 @@ MODES = {
 
 COMMON = [
     "-Pn",
-    "--host-timeout", "280s",
+    "--host-timeout", "500s",  # медленные vuln/vulners-сканы отдают частичный результат, а не падают
     "-oX", "-"
 ]
 

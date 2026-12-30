@@ -4,7 +4,7 @@ note: >-
 functions:
   - name: nmap
     input: host
-    timeout: 300
+    timeout: 560
     mode_default: ports
     description: >-
       Активное сканирование одной цели (домен или IP) через nmap. Выбери режим в поле mode.

@@ -12,7 +12,7 @@ from common import client as c
 from modes import MODES, COMMON, RISKY
 
 
-TIMEOUT = 265
+TIMEOUT = 540  # больше, чем host-timeout: при нехватке времени nmap сам отдаёт частичный XML
 NO_PN_MODES = {"discovery", "trace"}
 OPEN_STATES = {"open", "open|filtered"}
 

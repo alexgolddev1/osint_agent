@@ -171,7 +171,11 @@ def investigate(question, history=(), log=None, chat=chat, execute=execute, broa
     allowed.text = said.lower()
     if broad is None:
         broad = bool(goals) and is_broad(question)
-    calls, text, nudged = [], "", False
+    calls = []
+    if broad:  # расследование ведёт код: детерминированно, в рамках лимитов (модель не дёргает VT по каждому поддомену)
+        recon(goals, calls, allowed, active=wants_active(said), log=log, execute=execute)
+        return "", calls, broad
+    text, nudged = "", False
     for _ in range(MAX_STEPS):
         msg = chat(messages)
         messages.append(msg)
@@ -202,8 +206,6 @@ def investigate(question, history=(), log=None, chat=chat, execute=execute, broa
             messages.append({"role": "tool", "tool_name": x[0], "content": clip(result, LOOP_RESULT)})
         if len(calls) >= MAX_CALLS:
             break
-    if broad:  # автономная разведка: код сам пивотит на поддомены и IP области, при необходимости сканирует
-        recon(goals, calls, allowed, active=wants_active(said), log=log, execute=execute)
     return text, calls, broad
 
 def clip(data, limit=MAX_RESULT):

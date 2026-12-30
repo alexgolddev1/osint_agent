@@ -1,5 +1,5 @@
 """API в формате OpenAI для Open WebUI. Шаги агента идут как reasoning_content, отчёт как обычный ответ."""
-import json, threading, time, uuid
+import json, threading, time, urllib.request, uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from agent import agent
 
@@ -128,5 +128,15 @@ def serve(port=8000):
     server.daemon_threads = True
     return server
 
+def preload():
+    """Загружает модель заранее, чтобы первый вопрос не ждал чтения с диска."""
+    try:
+        body = json.dumps({"model": agent.MODEL}).encode()
+        urllib.request.urlopen(urllib.request.Request(agent.URL + "/api/generate", body), timeout=300).read()
+        print("модель загружена")
+    except OSError as e:
+        print(f"модель не загружена заранее: {e}")
+
 if __name__ == "__main__":
+    threading.Thread(target=preload, daemon=True).start()
     serve().serve_forever()

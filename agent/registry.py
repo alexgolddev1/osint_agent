@@ -3,7 +3,7 @@ import os
 import yaml
 from common.runner import ROOT
 
-INPUTS = {"domain", "ip", "url", "text"}
+INPUTS = {"domain", "ip", "url", "hash", "text"}
 
 def load(root=ROOT / "tools"):
     tools = {}
@@ -12,7 +12,7 @@ def load(root=ROOT / "tools"):
         for f in spec["functions"]:
             if f["input"] not in INPUTS or f["name"] in tools:
                 raise ValueError(f"{path}: неверный input или повтор имени {f['name']}")
-            tools[f["name"]] = {"args": [], "full_check": False, "found_ips": 0, **f, "key": spec.get("key"),
+            tools[f["name"]] = {"args": [], "full_check": False, "found_ips": 0, "query_needs": [], **f, "key": spec.get("key"),
                                 "topic": path.parts[-3], "folder": "/".join(path.parts[-3:-1])}
     return tools
 

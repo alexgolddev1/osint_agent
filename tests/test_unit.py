@@ -1,5 +1,5 @@
 """Проверки без сети и модели: python -m unittest tests.test_unit"""
-import json, tempfile, threading, unittest, unittest.mock, urllib.error, urllib.request
+import importlib.util, json, os, tempfile, time, threading, unittest, unittest.mock, urllib.error, urllib.request
 from pathlib import Path
 from agent import agent, registry, server
 from common import browser, client as c
@@ -10,6 +10,12 @@ def call(name, **args):
     return {"role": "assistant", "content": "", "tool_calls": [{"function": {"name": name, "arguments": args}}]}
 
 class T(unittest.TestCase):
+    def setUp(self):  # результат не зависит от ключей в окружении
+        keys = {t["key"]: "" for t in registry.TOOLS.values() if t["key"]}
+        patch = unittest.mock.patch.dict(os.environ, keys)
+        patch.start()
+        self.addCleanup(patch.stop)
+
     def test_input(self):
         self.assertEqual(c.domain("Пример.рф"), "xn--e1afmkfd.xn--p1ai")
         for bad in ("../etc", "a b.com", "-x", "localhost"):
@@ -124,7 +130,7 @@ class T(unittest.TestCase):
         def execute(name, args, allowed):
             return {"A": ["1.2.3.4"]} if name == "dns" else {"ok": 1}
         _, calls, _ = agent.investigate("проверь a.com", chat=lambda m: {"content": "всё"}, execute=execute, broad=True)
-        self.assertEqual({c_[0] for c_ in calls}, {"rdap", "dns", "crtsh", "web_domain", "rdap_ip", "shodan_internetdb", "web_ip"})
+        self.assertEqual({c_[0] for c_ in calls}, {"rdap", "dns", "crtsh", "domain_traffic", "rdap_ip", "shodan_internetdb", "sites_on_ip"})
         self.assertEqual(agent.missing({"a.com"}, calls), [])
 
     def test_ip_link(self):
@@ -183,6 +189,59 @@ class T(unittest.TestCase):
         out = self.request({"messages": [{"role": "user", "content": "x"}], "stream": True}, ask)
         self.assertIn("Ошибка агента", out)
         self.assertFalse(server.BUSY.locked())
+
+    def vt(self):
+        spec = importlib.util.spec_from_file_location("vt", ROOT / "tools/threat/virustotal/tool.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    def test_virustotal_parse(self):
+        data = {"attributes": {"last_analysis_stats": {"malicious": 1, "suspicious": 1, "harmless": 60, "undetected": 30},
+                               "last_analysis_date": 1700000000, "categories": {"x": "phishing"},
+                               "last_analysis_results": {"A": {"category": "malicious", "engine_name": "A", "result": "phishing"},
+                                                         "B": {"category": "harmless", "engine_name": "B", "result": "clean"}}},
+                "relationships": {"resolutions": {"data": [{"id": "203.0.113.5a.test"}]}, "subdomains": {"data": [{"id": "x.a.test"}]}}}
+        r = self.vt().parse("domain", "a.test", data)
+        self.assertEqual((r["flagged_by"], r["past_ips"], r["subdomains"]), (["A (phishing)"], ["203.0.113.5"], ["x.a.test"]))
+        calls = [("vt_domain", {"domain": "a.test"}, r)]
+        self.assertIn("ложное срабатывание", agent.signals(calls)[0])
+        self.assertIn("старше 30 дней", agent.facts(calls))
+        self.assertIn("считают 5", agent.signals([("vt_domain", {"domain": "a.test"}, {**r, "malicious": 5})])[0])
+        self.assertEqual(self.vt().parse("hash", "0" * 32, {})["malicious"], 0)
+        self.assertNotIn("targeted_brand", self.vt().parse("url", "x", {"attributes": {"targeted_brand": {"S": ""}}}))
+
+    def test_virustotal_limit(self):
+        vt = self.vt()
+        with tempfile.TemporaryDirectory() as d, unittest.mock.patch.object(c, "CACHE", Path(d)):
+            for _ in range(4):
+                vt.slot()
+            vt.MAX_WAIT = 1
+            with self.assertRaises(SystemExit):
+                vt.slot()
+            (Path(d) / "virustotal.limit").write_text(json.dumps([time.time() - 60.5] * 4))
+            vt.slot()
+
+    def test_hash_and_private_links(self):
+        h = "275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f"
+        link = "https://a.com/reset?token=1"
+        with unittest.mock.patch.dict(os.environ, {"VIRUSTOTAL_KEY": "x"}), unittest.mock.patch.object(agent, "run", return_value={}) as run:
+            self.assertEqual(agent.targets("файл " + h.upper()), {h})
+            self.assertEqual(agent.missing({h}, []), [("vt_file", h)])
+            self.assertEqual(agent.execute("vt_file", {"hash": h}, {h}), {})
+            allowed = agent.Allowed(agent.targets(link))
+            allowed.text = "проверь " + link
+            self.assertIn("личные данные", agent.execute("vt_url", {"url": link}, allowed)["error"])
+            self.assertEqual(run.call_count, 1)
+            allowed.text += " в virustotal"
+            self.assertEqual(agent.execute("vt_url", {"url": link}, allowed), {})
+
+    def test_safe_is_not_claimed(self):
+        calls = [("vt_domain", {"domain": "a.com"}, self.vt().parse("domain", "a.com", {}))]
+        replies = iter([{"content": "Сайт безопасен"}, {"content": "Угроз не отмечено"}])
+        self.assertEqual(agent.write_report("a.com", calls, False, chat=lambda *a, **k: next(replies)), "Угроз не отмечено")
+        self.assertIn("не доказано", agent.write_report("a.com", calls, False, chat=lambda *a, **k: {"content": "Он безопасен"}))
+        self.assertEqual(agent.unproven("Файл не безопасен", calls), [])
 
 if __name__ == "__main__":
     unittest.main()

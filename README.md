@@ -21,7 +21,7 @@
 
 ## Инструменты
 
-Лежат в `tools/<тема>/<инструмент>/`. Сейчас есть тема `web`:
+Лежат в `tools/<тема>/<инструмент>/`. Темы: `web` (сайты и сети) и `threat` (угрозы).
 
 | Функция | Ввод | Что даёт | Ключ |
 |---|---|---|---|
@@ -30,11 +30,15 @@
 | crtsh | domain | поддомены из сертификатов | - |
 | rdap_ip | ip | владелец IP и сети | - |
 | shodan_internetdb | ip | порты и возможные уязвимости, некоммерческое использование | - |
-| web_domain | domain | aizhan, whois_com, aliyun_whois через Chromium | - |
-| web_ip | ip | myip_ms, imfirewall через Chromium | - |
+| domain_traffic | domain | aizhan, whois_com, aliyun_whois через Chromium | - |
+| sites_on_ip | ip | myip_ms, imfirewall через Chromium | - |
 | open_page | url | редиректы, заголовок и текст страницы | - |
 | ipinfo | ip | страна и ASN | IPINFO_TOKEN |
 | ip_history | domain | прошлые IP | VIEWDNS_KEY |
+| vt_domain | domain | вердикты VirusTotal, категории, история IP, поддомены | VIRUSTOTAL_KEY |
+| vt_ip | ip | вердикты, сеть, домены на этом IP | VIRUSTOTAL_KEY |
+| vt_url | url | вердикты, редиректы, маскировка под бренд | VIRUSTOTAL_KEY |
+| vt_file | hash | вердикты, тип, имена, песочницы | VIRUSTOTAL_KEY |
 
 ### Как добавить инструмент
 
@@ -51,7 +55,7 @@
        # key: MY_KEY           инструмент включится, когда ключ задан; добавьте его и в docker-compose.yml
        functions:
          - name: github_user
-           input: text         # domain, ip, url или text
+           input: text         # domain, ip, url, hash или text
            description: "Профиль пользователя GitHub по логину"
            # full_check: true  запускать при полной проверке такой цели
            # found_ips: 2      для input: ip, проверять столько IP, найденных в DNS
@@ -66,6 +70,7 @@
 - Домены и IP в тексте модели сверяются с данными. Незнакомые значения помечаются.
 - Модели доступны только цели из запроса, их поддомены и найденные IP. Сканирования портов нет.
 - `open_page` открывает ссылку напрямую: владелец сайта увидит IP вашего сервера. Внутренние адреса закрыты.
+- VirusTotal: 4 запроса в минуту, 500 в день, только некоммерческое использование. Запрошенные адреса попадают в его общую базу. Ссылки с параметрами отправляются, только если в запросе назван VirusTotal.
 - Капча и защита от ботов не обходятся. `myip_ms` включает проверку после нескольких запросов.
 - Ответы источников кэшируются на сутки (`CACHE_TTL`). Запросы выполняются по одному.
 - Отчёты сохраняются в `reports/`.

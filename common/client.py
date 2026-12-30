@@ -21,6 +21,12 @@ def ip(v):
     except ValueError:
         sys.exit("Нужен IP-адрес")
 
+def file_hash(v):
+    v = v.strip().lower()
+    if not re.fullmatch(r"[0-9a-f]{32}|[0-9a-f]{40}|[0-9a-f]{64}", v):
+        sys.exit("Нужен хеш MD5, SHA-1 или SHA-256")
+    return v
+
 def key(name):
     v = os.getenv(name)
     if not v:
@@ -30,12 +36,14 @@ def key(name):
 def url(base, **params):
     return base + "?" + urllib.parse.urlencode(params)
 
-def get(address, headers=None, timeout=30):
-    """Возвращает JSON из кэша или запроса. Ключи в вывод не попадают."""
+def get(address, headers=None, timeout=30, before=None):
+    """Возвращает JSON из кэша или запроса. Ключи в вывод не попадают. before вызывается перед настоящим запросом."""
     CACHE.mkdir(parents=True, exist_ok=True)
     path = CACHE / (hashlib.sha256(address.encode()).hexdigest() + ".json")
     if path.exists() and time.time() - path.stat().st_mtime < CACHE_TTL:
         return json.loads(path.read_text(encoding="utf-8"))
+    if before:
+        before()
     req = urllib.request.Request(address, headers={"User-Agent": "osint-toolkit/0.1", **(headers or {})})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:

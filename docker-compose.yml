@@ -39,6 +39,7 @@ services:
       OLLAMA_URL: http://ollama:11434
       IPINFO_TOKEN: ${IPINFO_TOKEN:-}
       VIEWDNS_KEY: ${VIEWDNS_KEY:-}
+      VIRUSTOTAL_KEY: ${VIRUSTOTAL_KEY:-}
     volumes:
       - agent_cache:/app/cache
       - ./reports:/app/reports

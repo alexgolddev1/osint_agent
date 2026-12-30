@@ -1,0 +1,27 @@
+site: https://www.virustotal.com/
+key: VIRUSTOTAL_KEY
+note: Бесплатный ключ, 4 запроса в минуту и 500 в день, только некоммерческое использование. Запрошенные адреса попадают в общую базу.
+functions:
+  - name: vt_domain
+    input: domain
+    args: [domain]
+    description: "VirusTotal: вредоносный ли домен, угрозы, фишинг, категории сайта"
+    full_check: true
+  - name: vt_ip
+    input: ip
+    args: [ip]
+    description: "VirusTotal: вредоносный ли IP, угрозы, какие домены на нём были"
+    full_check: true
+    found_ips: 1
+  - name: vt_url
+    input: url
+    args: [url]
+    description: "VirusTotal: опасна ли ссылка, фишинг, маскировка под бренд"
+    full_check: true
+    # ссылка с параметрами уходит, только если пользователь сам назвал сервис
+    query_needs: [virustotal, вирустотал]
+  - name: vt_file
+    input: hash
+    args: [hash]
+    description: "VirusTotal: вредоносный ли файл по хешу MD5, SHA-1 или SHA-256"
+    full_check: true

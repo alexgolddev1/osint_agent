@@ -7,7 +7,7 @@
     docker compose run --rm --build shodan_internetdb 8.8.8.8
     docker compose run --rm --build viewdns iphistory example.com
 
-api: запрос по API. browser: Chromium. manual: выводит ссылку, ничего не запрашивает.
+api: запрос по API. browser: Chromium сам открывает сайт, вводит цель и читает результат. manual: выводит ссылку, ничего не запрашивает.
 Не включены: Iplogger, Canarytokens, временная почта.
 
 | Инструмент | Тип | Ввод | Ключ |
@@ -25,22 +25,24 @@ api: запрос по API. browser: Chromium. manual: выводит ссылк
 | dnslytics | api | type id | DNSLYTICS_KEY |
 | ipip | api | ip | - |
 | whois_com_cn | browser | domain | - |
+| open_page | browser | url | - |
+| browser_sites | browser | domain or ip | - |
 | zoomeye | manual | query | - |
 | fofa | manual | query | - |
 | criminalip | manual | query | - |
 | domaintools | manual | query | - |
-| myip_ms | manual | query | - |
-| aizhan | manual | query | - |
+| myip_ms | browser | ip | - |
+| aizhan | browser | domain | - |
 | redirect_detective | manual | query | - |
 | 17ce | manual | query | - |
-| whois_com | manual | query | - |
-| aliyun_whois | manual | query | - |
+| whois_com | browser | domain | - |
+| aliyun_whois | browser | domain | - |
 | whoissoft | manual | query | - |
 | whois_22 | manual | query | - |
 | dnsstuff | manual | query | - |
 | ip_adress | manual | query | - |
 | opengps | manual | query | - |
-| imfirewall | manual | query | - |
+| imfirewall | browser | ip | - |
 | cnnic | manual | query | - |
 | chacuo_ipblock | manual | query | - |
 | chacuo_ips | manual | query | - |
@@ -64,6 +66,8 @@ api: запрос по API. browser: Chromium. manual: выводит ссылк
 - Разделы «Кратко» и «Выводы» пишет модель, в них возможны ошибки. Разделы «Сигналы», «Данные» и «Что не удалось проверить» формирует код из ответов инструментов.
 - Домены и IP в тексте модели сверяются с данными. Незнакомые значения помечаются.
 - Модели доступны только инструменты с `ai_allowed: true` и цели из запроса, их поддомены и найденные IP. Сканирование портов ей недоступно.
+- `open_page` открывает ссылку из запроса напрямую: владелец сайта увидит IP вашего сервера. Внутренние адреса закрыты.
+- Капча и защита от ботов не обходятся. Такой сайт попадает в раздел «Что не удалось проверить». `myip_ms` включает проверку после нескольких запросов.
 
 Нужны сеть Docker `skill-factory` с контейнером `ollama` и модель `qwen3-osint-agent`. Другой сервер и модель задаются через `OLLAMA_URL` и `OLLAMA_MODEL`. Ответы источников кэшируются на сутки (`CACHE_TTL`).
 

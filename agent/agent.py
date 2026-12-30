@@ -1,5 +1,5 @@
 """Локальный OSINT-агент: модель сама вызывает инструменты и пишет отчёт, код проверяет цели."""
-import json, os, re, sys, time, urllib.request
+import json, os, re, sys, time, urllib.parse, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from common import client as c
@@ -10,6 +10,7 @@ MODEL = os.getenv("OLLAMA_MODEL", "qwen3-osint-agent")
 MAX_STEPS = 8
 MAX_CALLS = 14
 MAX_RESULT = 3000  # символов на один ответ инструмента
+LOOP_RESULT = 1400  # короче, пока модель выбирает инструменты: контекст 8192 токена
 REPORTS = Path(os.getenv("REPORTS_DIR", "reports"))
 
 # имя для модели: (описание, тип аргумента, папка инструмента, аргументы перед целью, ключ)
@@ -19,6 +20,9 @@ TOOLS = {
     "crtsh": ("Поддомены домена из журналов сертификатов", "domain", "crtsh", [], None),
     "rdap_ip": ("Владелец IP-адреса и сети, хостинг. Чтобы узнать, чей сервер у сайта: сначала dns, затем rdap_ip для найденного A-адреса", "ip", "rdap_ip", [], None),
     "shodan_internetdb": ("Открытые порты и возможные уязвимости IP из базы Shodan. Пассивно, без сканирования", "ip", "shodan_internetdb", [], None),
+    "web_domain": ("Сайты WHOIS и SEO через браузер: регистратор, организация, посещаемость, обратные ссылки домена", "domain", "browser_sites", [], None),
+    "web_ip": ("Сайты об IP через браузер: какие сайты на этом IP сейчас и раньше, город, владелец", "ip", "browser_sites", [], None),
+    "open_page": ("Открыть ссылку: редиректы, заголовок и текст страницы. Для вопросов о содержимом страницы", "url", "open_page", [], None),
     "ipinfo": ("Страна и ASN IP-адреса", "ip", "ipinfo", [], "IPINFO_TOKEN"),
     "ip_history": ("Прошлые IP-адреса домена", "domain", "viewdns", ["iphistory"], "VIEWDNS_KEY"),
 }
@@ -46,7 +50,7 @@ def links():
 
 def targets(text):
     """Домены и IP, которые написал сам пользователь."""
-    found = set()
+    found = {u.rstrip(".,;:!?)»\"'") for u in re.findall(r"https?://[^\s<>\"]+", text)}
     for word in re.findall(r"[\w.:-]+", text.lower()):
         word = word.strip(".:-")
         for candidate in (word, word.rsplit(":", 1)[0]):
@@ -65,11 +69,13 @@ def execute(name, args, allowed):
         return {"error": f"Нет инструмента {name}"}
     _, kind, folder, prefix, _ = TOOLS[name]
     try:
-        value = {"domain": c.domain, "ip": c.ip}[kind](str(args.get(kind, "")))
+        value = {"domain": c.domain, "ip": c.ip, "url": c.link}[kind](str(args.get(kind, "")))
     except SystemExit as e:
         return {"error": str(e)}
     related = any(value.endswith("." + a) or (name == "rdap" and a.endswith("." + value)) for a in allowed)
-    if value not in allowed and not (kind == "domain" and related):
+    if kind == "url":
+        related = urllib.parse.urlsplit(value).hostname in allowed
+    if value not in allowed and not (kind in ("domain", "url") and related):
         return {"error": f"Цель {value} не указана пользователем. Запрос отклонён"}
     result = run(folder, *prefix, value)
     if name == "dns":
@@ -92,7 +98,7 @@ def chat(messages, tools=True, **extra):
 def is_broad(question, chat=chat):
     """Модель решает: нужен один факт или полное исследование цели."""
     schema = {"type": "object", "properties": {"scope": {"type": "string", "enum": ["fact", "investigation"]}}, "required": ["scope"]}
-    prompt = ("Определи тип запроса. fact: спрашивают конкретный факт (регистратор, дата, почта, порты, владелец IP, поддомены). "
+    prompt = ("Определи тип запроса. fact: спрашивают конкретный факт (регистратор, дата, почта, порты, владелец IP, поддомены, о чём страница по ссылке). "
               "investigation: просят проверить, исследовать, собрать информацию, сделать отчёт о цели в целом.\nЗапрос: " + question)
     try:
         return json.loads(chat([{"role": "user", "content": prompt}], tools=False, format=schema)["content"])["scope"] == "investigation"
@@ -104,13 +110,16 @@ def missing(goals, calls):
     done = {(n, v) for n, a, _ in calls for v in a.values()}
     need = []
     for g in goals:
-        if re.fullmatch(r"[\d.]+|[0-9a-f:]*:[0-9a-f:]*", g):
-            need += [("rdap_ip", g), ("shodan_internetdb", g)]
+        if g.startswith("http"):
+            need += [("open_page", g)]
+        elif re.fullmatch(r"[\d.]+|[0-9a-f:]*:[0-9a-f:]*", g):
+            need += [("rdap_ip", g), ("shodan_internetdb", g), ("web_ip", g)]
         else:
-            need += [("rdap", g), ("dns", g), ("crtsh", g)]
+            need += [("rdap", g), ("dns", g), ("crtsh", g), ("web_domain", g)]
     for n, a, r in calls:
         if n == "dns" and a.get("domain") in goals and isinstance(r.get("A"), list):
             need += [(t, i) for i in r["A"][:2] for t in ("rdap_ip", "shodan_internetdb")]
+            need += [("web_ip", i) for i in r["A"][:1]]
     return [x for x in dict.fromkeys(need) if x not in done]
 
 def investigate(question, history=(), log=None, chat=chat, execute=execute, broad=None):
@@ -148,7 +157,7 @@ def investigate(question, history=(), log=None, chat=chat, execute=execute, broa
         calls += [(n, a, r) for (n, a), r in zip(fresh, results)]
         for x in batch:
             result = next((r for (n, a), r in zip(fresh, results) if (n, a) == x), {"error": "Вызов уже выполнен или достигнут лимит"})
-            messages.append({"role": "tool", "tool_name": x[0], "content": clip(result)})
+            messages.append({"role": "tool", "tool_name": x[0], "content": clip(result, LOOP_RESULT)})
         if len(calls) >= MAX_CALLS:
             break
     return text, calls, broad
@@ -166,7 +175,7 @@ REPORT_PROMPT = """Ты OSINT-аналитик. Пишешь на языке з�
 - Уязвимости из Shodan не подтверждены. Общий IP, хостинг или CDN не доказывает общего владельца."""
 BROAD = """Напиши только два раздела, всего до 120 слов. Подробные данные добавит программа, не перечисляй их.
 ## Кратко
-2-3 предложения: что это за цель, кто регистратор, у кого размещена.
+2-3 предложения: что это за цель, кто регистратор, у кого размещена. Если открыта страница, скажи, о чём она.
 ## Выводы
 2-4 пункта: что следует из данных и отмеченных сигналов."""
 NARROW = "Ответь только на заданный вопрос, 1-2 предложения или короткий список. Ничего не добавляй."
@@ -186,7 +195,7 @@ def signals(calls):
             days = (time.mktime(time.strptime(r["expires"][:10], "%Y-%m-%d")) - time.time()) / 86400
             if days < 60:
                 found.append(f"{v}: регистрация истекает {r['expires'][:10]}")
-        if n == "dns" and isinstance(r.get("MX"), list) and r["MX"]:
+        if n == "dns" and isinstance(r.get("MX"), list) and any(x.split()[-1] != "." for x in r["MX"]):
             txt, dmarc = r.get("TXT"), r.get("DMARC")
             if isinstance(txt, list) and not any("v=spf1" in x.lower() for x in txt):
                 found.append(f"{v}: есть почта, но нет SPF")
@@ -196,6 +205,10 @@ def signals(calls):
                     found.append(f"{v}: есть почта, но нет DMARC")
                 elif "p=none" in policy.replace("sp=none", ""):
                     found.append(f"{v}: DMARC p=none, поддельные письма не блокируются")
+        if n == "open_page":
+            first, last = (urllib.parse.urlsplit(u).hostname for u in (v, r["final_url"]))
+            if first.removeprefix("www.") != last.removeprefix("www."):
+                found.append(f"{first}: ссылка ведёт на другой домен {last}")
         if n == "shodan_internetdb":
             if r.get("vulns_total"):
                 found.append(f"{v}: Shodan указывает {r['vulns_total']} возможных уязвимостей (не подтверждены)")
@@ -219,6 +232,16 @@ def facts(calls):
             lines.append(f"- **{v}, имена в сертификатах ({r['total']}, {r['source']}):** {join(r['names'], 25)}")
         elif n == "rdap_ip":
             lines.append(f"- **{v}, сеть:** {join(r['owner'])}; {r['name']}; {r['range']}; страна: {r['country'] or 'не указана'}")
+        elif n in ("web_domain", "web_ip"):
+            for site, d in r.items():
+                lines.append(f"- **{v}, {site}:** " + (d.get("error") or "; ".join(f"{k}: {join(x, 12)}" for k, x in d.items())))
+        elif n == "open_page":
+            lines.append(f"- **Страница:** {r['title'] or 'без заголовка'}; {r['final_url']}")
+            if len(r["redirects"]) > 1:
+                lines.append("- **Редиректы:** " + " → ".join(f"{x['url']} ({x['status']})" for x in r["redirects"]))
+            if r["description"]:
+                lines.append(f"- **Описание страницы:** {r['description']}")
+            lines.append(f"- **Внешние домены на странице:** {join(r['external_domains'], 25)}")
         elif n == "shodan_internetdb":
             lines.append(f"- **{v}, Shodan:** порты {join(r['ports'], 20)}; хосты: {join(r['hostnames'], 8)}; возможные уязвимости: {join(r['vulns'], 10) if r['vulns'] else 'не указаны'}")
         else:
@@ -253,6 +276,7 @@ def write_report(question, calls, broad, chat=chat):
         text += f"\n\n⚠️ Нет в данных, не доверяйте: {', '.join(bad)}"
     if broad:
         failed = [f"- {n} {' '.join(map(str, a.values()))}: {r['error']}" for n, a, r in calls if "error" in r]
+        failed += [f"- {site} {' '.join(map(str, a.values()))}: {d['error']}" for n, a, r in calls if n.startswith("web_") and "error" not in r for site, d in r.items() if "error" in d]
         failed += [f"- {t} {v}: не запускался" for t, v in missing(targets(question), calls)]
         text += ("\n\n## Сигналы\n" + ("\n".join("- " + m for m in marks) or "Не обнаружены по проверенным признакам.")
                  + "\n\n## Данные\n" + facts(calls)

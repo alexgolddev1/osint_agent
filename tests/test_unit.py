@@ -2,7 +2,7 @@
 import tempfile, unittest, unittest.mock
 from pathlib import Path
 from agent import agent
-from common import client as c
+from common import browser, client as c
 from common.compact import compact
 
 def call(name, **args):
@@ -84,7 +84,7 @@ class T(unittest.TestCase):
 
     def test_url_target(self):
         q = "Проверь https://store.steampowered.com/app/1998340/Labyrinth_of_Galleria/"
-        self.assertEqual(agent.targets(q), {"store.steampowered.com"})
+        self.assertEqual(agent.targets(q), {"store.steampowered.com", q.split()[1]})
         with unittest.mock.patch.object(agent, "run", return_value={}):
             self.assertEqual(agent.execute("rdap", {"domain": "steampowered.com"}, agent.targets(q)), {})
             self.assertIn("error", agent.execute("dns", {"domain": "steampowered.com"}, agent.targets(q)))
@@ -98,6 +98,26 @@ class T(unittest.TestCase):
         _, calls, _ = agent.investigate("a.com", chat=chat, execute=lambda *a: {"ok": 1}, broad=False)
         self.assertEqual(len(calls), 1)
         self.assertIn("Не переспрашивай", seen[1])
+
+    def test_open_page_guard(self):
+        allowed = agent.targets("Открой https://a.com/x?y=1.")
+        self.assertIn("https://a.com/x?y=1", allowed)
+        with unittest.mock.patch.object(agent, "run", return_value={}):
+            self.assertEqual(agent.execute("open_page", {"url": "https://a.com/other"}, allowed), {})
+            for bad in ("https://evil.com/", "file:///etc/passwd", "http://127.0.0.1/", "http://ollama:11434/"):
+                self.assertIn("error", agent.execute("open_page", {"url": bad}, allowed))
+
+    def test_private_network_closed(self):
+        for host in ("127.0.0.1", "10.0.0.1", "100.64.0.1", "169.254.169.254", "localhost"):
+            self.assertFalse(browser.public(host), host)
+        self.assertTrue(browser.public("8.8.8.8"))
+
+    def test_site_parsers(self):
+        t = ("IP Location: USA\nIP Owner: Google Inc\nWebsites on this IP Now:\n795 are live websites using this IP (8.8.8.8) NOW -\n"
+             "a.com (#1) b.net (#2)\nWebsites on this IP Before:\n2,380 live websites used this IP\nc.org (#3)")
+        r = browser.myip_ms(t)
+        self.assertEqual((r["sites_now"], r["sites_before"], r["examples"]), ("795", "2,380", ["a.com", "b.net"]))
+        self.assertEqual(browser.imfirewall("国家:  United States\n省份:  California\n城市:  X")["region"], "California")
 
 if __name__ == "__main__":
     unittest.main()

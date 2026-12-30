@@ -1,3 +1,3 @@
-import json
+from common.browser import main
 
-print(json.dumps({'tool': 'aizhan', 'mode': 'manual', 'open': 'https://whois.aizhan.com/'}))
+main("aizhan")

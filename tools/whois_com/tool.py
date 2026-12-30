@@ -1,3 +1,3 @@
-import json
+from common.browser import main
 
-print(json.dumps({'tool': 'whois_com', 'mode': 'manual', 'open': 'https://www.whois.com/whois/'}))
+main("whois_com")

@@ -1,7 +1,7 @@
 name: myip_ms
 site: "https://myip.ms/"
-type: manual
-input: "query"
+type: browser
+input: "ip"
 keys: []
-ai_allowed: false
-note: "API есть, коннектор не написан."
+ai_allowed: true
+note: "Через Chromium. Условия сайта проверьте сами, частые запросы не делайте."

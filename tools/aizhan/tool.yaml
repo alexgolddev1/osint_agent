@@ -1,7 +1,7 @@
 name: aizhan
 site: "https://whois.aizhan.com/"
-type: manual
-input: "query"
+type: browser
+input: "domain"
 keys: []
-ai_allowed: false
-note: "API не подтверждён."
+ai_allowed: true
+note: "Через Chromium. Условия сайта проверьте сами, частые запросы не делайте."

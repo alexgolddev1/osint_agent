@@ -1,8 +1,5 @@
 # aliyun_whois
-Сайт: https://whois.aliyun.com/
-Тип: manual. Ввод: query
 
+Данные с сайта через Chromium. Условия сайта проверьте сами, частые запросы не делайте.
 
-Запуск из корня проекта:
-
-    docker compose run --rm --build aliyun_whois <query>
+    docker compose run --rm --build aliyun_whois example.com

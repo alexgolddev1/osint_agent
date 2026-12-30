@@ -1,8 +1,5 @@
 # whois_com
-Сайт: https://www.whois.com/whois/
-Тип: manual. Ввод: query
 
+Данные с сайта через Chromium. Условия сайта проверьте сами, частые запросы не делайте.
 
-Запуск из корня проекта:
-
-    docker compose run --rm --build whois_com <query>
+    docker compose run --rm --build whois_com example.com

@@ -2,13 +2,14 @@
 import json, sys, time
 from agent.agent import ask
 
-FULL = {"rdap", "dns", "crtsh", "rdap_ip", "shodan_internetdb"}
+FULL = {"rdap", "dns", "crtsh", "rdap_ip", "shodan_internetdb", "web_domain", "web_ip"}
 # запрос, обязательные инструменты, лимит вызовов, факты из данных для текста отчёта
 def reg(d): return d["rdap"]["registrar"][0].removeprefix("RESERVED-")
 CASES = [
-    ("Проверь домен https://store.steampowered.com/app/1998340/Labyrinth_of_Galleria_The_Moon_Society/ и сделай отчёт", FULL, 14, [reg, lambda d: d["dns"]["A"][0]]),
+    ("Проверь домен https://store.steampowered.com/app/1998340/Labyrinth_of_Galleria_The_Moon_Society/ и сделай отчёт", FULL | {"open_page"}, 14, [reg, lambda d: d["dns"]["A"][0]]),
     ("Проверь домен python.org и сделай отчёт", FULL, 14, [reg, lambda d: d["dns"]["A"][0]]),
-    ("Собери всю информацию об IP 8.8.8.8", {"rdap_ip", "shodan_internetdb"}, 4, [lambda d: "Google", lambda d: "53"]),
+    ("Собери всю информацию об IP 8.8.8.8", {"rdap_ip", "shodan_internetdb", "web_ip"}, 5, [lambda d: "Google", lambda d: "53"]),
+    ("О чём страница https://example.com/ ?", {"open_page"}, 2, []),
     ("Кто регистратор example.com?", {"rdap"}, 2, [reg]),
     ("Кому принадлежит сервер, на котором работает github.com?", {"dns", "rdap_ip"}, 5, [lambda d: "GitHub"]),
     ("Кто регистратор no-such-domain-7f3k9q.com?", {"rdap"}, 2, []),

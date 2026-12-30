@@ -1,8 +1,5 @@
 # imfirewall
-Сайт: http://www.imfirewall.com/ip-mac-lookup/
-Тип: manual. Ввод: query
 
+Данные с сайта через Chromium. Условия сайта проверьте сами, частые запросы не делайте.
 
-Запуск из корня проекта:
-
-    docker compose run --rm --build imfirewall <query>
+    docker compose run --rm --build imfirewall 8.8.8.8

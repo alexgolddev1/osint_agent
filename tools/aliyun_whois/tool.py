@@ -1,3 +1,3 @@
-import json
+from common.browser import main
 
-print(json.dumps({'tool': 'aliyun_whois', 'mode': 'manual', 'open': 'https://whois.aliyun.com/'}))
+main("aliyun_whois")

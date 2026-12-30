@@ -1,3 +1,3 @@
-import json
+from common.browser import main
 
-print(json.dumps({'tool': 'myip_ms', 'mode': 'manual', 'open': 'https://myip.ms/'}))
+main("myip_ms")

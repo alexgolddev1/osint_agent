@@ -49,3 +49,25 @@ def get(address, headers=None, timeout=30):
 
 def out(data):
     print(json.dumps(data, ensure_ascii=False, indent=2))
+
+def link(v):
+    """Проверяет ссылку http(s) и возвращает её без изменений пути."""
+    v = v.strip()
+    p = urllib.parse.urlsplit(v)
+    if p.scheme not in ("http", "https") or p.username or not p.hostname:
+        sys.exit("Нужна ссылка http:// или https://")
+    domain(p.hostname)
+    return v
+
+def cached(name, make):
+    """Кэш для результатов браузера. Ошибки не сохраняются."""
+    path = CACHE / (hashlib.sha256(name.encode()).hexdigest() + ".json")
+    if path.exists() and time.time() - path.stat().st_mtime < CACHE_TTL:
+        return json.loads(path.read_text(encoding="utf-8"))
+    data = make()
+    if "error" not in data:
+        CACHE.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(f".{os.getpid()}.tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(path)
+    return data

@@ -1,7 +1,7 @@
 name: whois_com
 site: "https://www.whois.com/whois/"
-type: manual
-input: "query"
+type: browser
+input: "domain"
 keys: []
-ai_allowed: false
-note: ""
+ai_allowed: true
+note: "Через Chromium. Условия сайта проверьте сами, частые запросы не делайте."

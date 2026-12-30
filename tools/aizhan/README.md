@@ -1,8 +1,5 @@
 # aizhan
-Сайт: https://whois.aizhan.com/
-Тип: manual. Ввод: query
-API не подтверждён.
 
-Запуск из корня проекта:
+Данные с сайта через Chromium. Условия сайта проверьте сами, частые запросы не делайте.
 
-    docker compose run --rm --build aizhan <query>
+    docker compose run --rm --build aizhan example.com

@@ -1,7 +1,7 @@
 name: imfirewall
 site: "http://www.imfirewall.com/ip-mac-lookup/"
-type: manual
-input: "query"
+type: browser
+input: "ip"
 keys: []
-ai_allowed: false
-note: ""
+ai_allowed: true
+note: "Через Chromium. Условия сайта проверьте сами, частые запросы не делайте."

@@ -1,8 +1,5 @@
 # myip_ms
-Сайт: https://myip.ms/
-Тип: manual. Ввод: query
-API есть, коннектор не написан.
 
-Запуск из корня проекта:
+Данные с сайта через Chromium. Условия сайта проверьте сами, частые запросы не делайте.
 
-    docker compose run --rm --build myip_ms <query>
+    docker compose run --rm --build myip_ms 8.8.8.8

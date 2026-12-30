@@ -1,4 +1,16 @@
 services:
+  open_page:
+    build:
+      context: .
+      dockerfile: tools/open_page/Dockerfile
+    volumes:
+      - ./cache:/app/cache
+  browser_sites:
+    build:
+      context: .
+      dockerfile: tools/browser_sites/Dockerfile
+    volumes:
+      - ./cache:/app/cache
   domain_report:
     build:
       context: .

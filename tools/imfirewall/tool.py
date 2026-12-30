@@ -1,3 +1,3 @@
-import json
+from common.browser import main
 
-print(json.dumps({'tool': 'imfirewall', 'mode': 'manual', 'open': 'http://www.imfirewall.com/ip-mac-lookup/'}))
+main("imfirewall")

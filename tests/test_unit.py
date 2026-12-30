@@ -119,5 +119,12 @@ class T(unittest.TestCase):
         self.assertEqual((r["sites_now"], r["sites_before"], r["examples"]), ("795", "2,380", ["a.com", "b.net"]))
         self.assertEqual(browser.imfirewall("国家:  United States\n省份:  California\n城市:  X")["region"], "California")
 
+    def test_code_completes_investigation(self):
+        def execute(name, args, allowed):
+            return {"A": ["1.2.3.4"]} if name == "dns" else {"ok": 1}
+        _, calls, _ = agent.investigate("проверь a.com", chat=lambda m: {"content": "всё"}, execute=execute, broad=True)
+        self.assertEqual({c_[0] for c_ in calls}, {"rdap", "dns", "crtsh", "web_domain", "rdap_ip", "shodan_internetdb", "web_ip"})
+        self.assertEqual(agent.missing({"a.com"}, calls), [])
+
 if __name__ == "__main__":
     unittest.main()

@@ -20,7 +20,7 @@ TOOLS = {
     "crtsh": ("Поддомены домена из журналов сертификатов", "domain", "crtsh", [], None),
     "rdap_ip": ("Владелец IP-адреса и сети, хостинг. Чтобы узнать, чей сервер у сайта: сначала dns, затем rdap_ip для найденного A-адреса", "ip", "rdap_ip", [], None),
     "shodan_internetdb": ("Открытые порты и возможные уязвимости IP из базы Shodan. Пассивно, без сканирования", "ip", "shodan_internetdb", [], None),
-    "web_domain": ("Сайты WHOIS и SEO через браузер: регистратор, организация, посещаемость, обратные ссылки домена", "domain", "browser_sites", [], None),
+    "web_domain": ("Посещаемость, рейтинг, обратные ссылки и организация домена с сайтов через браузер. Для регистратора и дат используй rdap", "domain", "browser_sites", [], None),
     "web_ip": ("Сайты об IP через браузер: какие сайты на этом IP сейчас и раньше, город, владелец", "ip", "browser_sites", [], None),
     "open_page": ("Открыть ссылку: редиректы, заголовок и текст страницы. Для вопросов о содержимом страницы", "url", "open_page", [], None),
     "ipinfo": ("Страна и ASN IP-адреса", "ip", "ipinfo", [], "IPINFO_TOKEN"),
@@ -160,6 +160,13 @@ def investigate(question, history=(), log=None, chat=chat, execute=execute, broa
             messages.append({"role": "tool", "tool_name": x[0], "content": clip(result, LOOP_RESULT)})
         if len(calls) >= MAX_CALLS:
             break
+    for _ in range(2):  # чего модель не вызвала, код проверяет сам; второй круг для IP из DNS
+        todo = [x for x in missing(goals, calls) if x[0] in enabled()][:MAX_CALLS - len(calls)] if broad else []
+        if log and todo:
+            log("→ код дополняет: " + ", ".join(f"{t} {v}" for t, v in todo))
+        todo = [(t, {TOOLS[t][1]: v}) for t, v in todo]
+        with ThreadPoolExecutor(4) as ex:
+            calls += [(n, a, r) for (n, a), r in zip(todo, ex.map(lambda x: execute(x[0], x[1], allowed), todo))]
     return text, calls, broad
 
 def clip(data, limit=MAX_RESULT):

@@ -1,5 +1,6 @@
 """Проверки без сети и модели: python -m unittest tests.test_unit"""
-import unittest
+import tempfile, unittest, unittest.mock
+from pathlib import Path
 from agent import agent
 from common import client as c
 from common.compact import compact
@@ -35,11 +36,51 @@ class T(unittest.TestCase):
         self.assertEqual(compact("rdap", {"error": "x"}), {"error": "x"})
 
     def test_loop(self):
+        ran = []
+        def execute(name, args, allowed):
+            ran.append(name)
+            return {"A": ["1.2.3.4"]} if name == "dns" else {"ok": 1}
+        # повтор вызова не выполняется второй раз
         replies = iter([call("rdap", domain="a.com"), call("rdap", domain="a.com"), {"content": "готово"}])
-        answer, calls = agent.ask("a.com", chat=lambda m: next(replies), execute=lambda *a: {"ok": 1})
-        self.assertEqual((answer, len(calls)), ("готово", 1))
-        answer, _ = agent.ask("a.com", chat=lambda m: call("rdap", domain="a.com"), execute=lambda *a: {})
-        self.assertIn("лимит", answer)
+        text, calls, _ = agent.investigate("a.com", chat=lambda m: next(replies), execute=execute, broad=False)
+        self.assertEqual((text, len(calls)), ("готово", 1))
+        # при полном исследовании код просит проверить пропущенное
+        seen = []
+        replies = iter([call("dns", domain="a.com"), {"content": "всё"}])
+        def chat(m):
+            seen.append(m[-1]["content"])
+            return next(replies, {"content": "всё"})
+        agent.investigate("проверь a.com", chat=chat, execute=execute, broad=True)
+        self.assertIn("rdap для a.com", seen[2])
+        self.assertIn("shodan_internetdb для 1.2.3.4", seen[2])
+
+    def test_subdomain_guard(self):
+        with unittest.mock.patch.object(agent, "run", return_value={}):
+            self.assertEqual(agent.execute("dns", {"domain": "www.a.com"}, {"a.com"}), {})
+            self.assertIn("error", agent.execute("dns", {"domain": "evil-a.com"}, {"a.com"}))
+
+    def test_report(self):
+        calls = [("rdap", {"domain": "a.com"}, {"error": "HTTP | 404"})]
+        self.assertIn("ошибка: HTTP / 404", agent.checks(calls))
+        with tempfile.TemporaryDirectory() as d, unittest.mock.patch.object(agent, "REPORTS", Path(d)):
+            self.assertIn("## Проверки", agent.save("a.com ../x", "текст", calls).read_text(encoding="utf-8"))
+
+    def test_facts_and_signals(self):
+        calls = [("dns", {"domain": "a.com"}, {"A": ["1.2.3.4"], "MX": ["0 m.a.com."], "TXT": [], "DMARC": ["v=DMARC1; p=none"]}),
+                 ("shodan_internetdb", {"ip": "1.2.3.4"}, {"ports": [80, 3389], "vulns_total": 0, "vulns": [], "hostnames": []})]
+        s = " ".join(agent.signals(calls))
+        for want in ("нет SPF", "p=none", "3389"):
+            self.assertIn(want, s)
+        self.assertIn("1.2.3.4", agent.facts(calls))
+
+    def test_unknown_values(self):
+        self.assertEqual(agent.unknown("Домен a.com, IP 1.2.3.4, 14.08.1995.", "a.com 1.2.3.4"), [])
+        self.assertEqual(agent.unknown("Домен a7д.com и 9.9.9.9", "a.com"), ["9.9.9.9", "a7д.com"])
+        replies = iter([{"content": "bad.com"}, {"content": "bad.com"}])
+        text = agent.write_report("a.com", [("rdap", {"domain": "a.com"}, {"ok": 1})], False, chat=lambda *a, **k: next(replies))
+        self.assertIn("не доверяйте: bad.com", text)
+        text = agent.write_report("a.com", [("rdap", {"domain": "a.com"}, {"error": "нет записи"})], False, chat=None)
+        self.assertIn("rdap a.com: нет записи", text)
 
 if __name__ == "__main__":
     unittest.main()

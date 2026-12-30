@@ -13,7 +13,10 @@ def run(tool, *args, timeout=60):
     except subprocess.TimeoutExpired:
         return {"error": f"{tool}: превышено время ожидания"}
     if p.returncode:
-        return {"error": (p.stderr.strip().splitlines() or ["неизвестная ошибка"])[-1][:300]}
+        error = (p.stderr.strip().splitlines() or ["неизвестная ошибка"])[-1][:300]
+        if tool.startswith("rdap") and "HTTPError 404" in error:
+            error = "запись не найдена в RDAP (HTTP 404)"
+        return {"error": error}
     try:
         return compact(tool, json.loads(p.stdout))
     except ValueError:

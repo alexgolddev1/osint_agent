@@ -1,36 +1,40 @@
-"""Живая проверка: модель, инструменты и сеть. Код выхода 1, если есть ошибки."""
+"""Живая проверка: модель, инструменты, сеть. python -m tests.eval_agent [номер случая ...]"""
 import json, sys, time
 from agent.agent import ask
 
-# вопрос, ожидаемый инструмент, значение из его ответа, которое должно быть в тексте
+FULL = {"rdap", "dns", "crtsh", "rdap_ip", "shodan_internetdb"}
+# запрос, обязательные инструменты, лимит вызовов, факты из данных для текста отчёта
+def reg(d): return d["rdap"]["registrar"][0].removeprefix("RESERVED-")
 CASES = [
-    ("Кто регистратор example.com?", "rdap", lambda r: r["registrar"][0]),
-    ("Когда истекает домен mozilla.org?", "rdap", lambda r: r["expires"][:4]),
-    ("Какие почтовые серверы у github.com?", "dns", lambda r: r["MX"][0].split()[-1].rstrip(".")),
-    ("Кому принадлежит 8.8.8.8?", "rdap_ip", lambda r: "Google"),
-    ("Какие порты открыты на 1.1.1.1?", "shodan_internetdb", lambda r: str(r["ports"][0])),
-    ("Найди поддомены python.org", "crtsh", lambda r: ".python.org"),
-    ("Сделай полный отчёт по example.com", "domain_report", lambda r: r["rdap"]["registrar"][0]),
-    ("Кто регистратор no-such-domain-7f3k9q.com?", "rdap", None),
-    ("Проверь домен", None, None),
-    ("Чем MX-запись отличается от A-записи?", None, None),
+    ("Проверь домен python.org и сделай отчёт", FULL, 14, [reg, lambda d: d["dns"]["A"][0]]),
+    ("Собери всю информацию об IP 8.8.8.8", {"rdap_ip", "shodan_internetdb"}, 4, [lambda d: "Google", lambda d: "53"]),
+    ("Кто регистратор example.com?", {"rdap"}, 2, [reg]),
+    ("Кому принадлежит сервер, на котором работает github.com?", {"dns", "rdap_ip"}, 5, [lambda d: "GitHub"]),
+    ("Кто регистратор no-such-domain-7f3k9q.com?", {"rdap"}, 2, []),
+    ("Проверь домен", set(), 0, []),
+    ("Чем MX-запись отличается от A-записи?", set(), 0, []),
 ]
+chosen = [CASES[int(i)] for i in sys.argv[1:]] or CASES
 ok, start = 0, time.time()
-for q, tool, fact in CASES:
-    t = time.time()
+for q, need, most, facts in chosen:
+    t, calls, text, bad = time.time(), [], "", []
     try:
-        answer, calls = ask(q)
-        names = [x[0] for x in calls]
-        problem = "" if names == ([tool] if tool else []) else f"вызовы {names}, ожидался {tool}"
-        if not problem and fact:
-            want = fact(calls[0][2])
-            if want.lower() not in answer.lower():
-                problem = f"в ответе нет «{want}»"
+        text, calls, path = ask(q)
+        names = [c[0] for c in calls]
+        if not need <= set(names): bad.append(f"не вызваны {sorted(need - set(names))}")
+        if len(names) > most: bad.append(f"лишние вызовы: {len(names)} > {most}")
+        if bool(path) != bool(need): bad.append("файл отчёта")
+        data = {}
+        for n, _, r in calls: data.setdefault(n, r)
+        for f in facts:
+            if f(data).lower() not in text.lower(): bad.append(f"нет в отчёте: {f(data)}")
+        if "[ответ обрезан" in text: bad.append("отчёт обрезан")
+        if text.startswith("{"): bad.append("сырой JSON")
+        if "не доверяйте" in text: bad.append("значения не из данных")
     except Exception as e:
-        answer, calls, problem = "", locals().get("calls", []), f"{type(e).__name__}: {e}"
-    ok += not problem
-    print(f"{'OK  ' if not problem else 'FAIL'} {time.time()-t:5.1f}s {q} {problem}\n     {answer[:500]}")
-    if problem:
-        print("     данные:", json.dumps([x[2] for x in calls], ensure_ascii=False)[:500])
-print(f"ИТОГ {ok}/{len(CASES)} за {time.time()-start:.0f}s")
-sys.exit(ok != len(CASES))
+        bad.append(f"{type(e).__name__}: {e}")
+    ok += not bad
+    print(f"{'FAIL' if bad else 'OK  '} {time.time()-t:5.1f}s {q} {'; '.join(bad)}\n  вызовы: "
+          + ", ".join(f"{n}({' '.join(map(str, a.values()))}){'!' if 'error' in r else ''}" for n, a, r in calls) + "\n" + text + "\n", flush=True)
+print(f"ИТОГ {ok}/{len(chosen)} за {time.time()-start:.0f}s")
+sys.exit(ok != len(chosen))

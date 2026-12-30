@@ -12,6 +12,7 @@ services:
       VIEWDNS_KEY: ${VIEWDNS_KEY:-}
     volumes:
       - agent_cache:/app/cache
+      - ./reports:/app/reports
     networks: [skill-factory]
 volumes:
   agent_cache:

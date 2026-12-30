@@ -1,0 +1,4 @@
+#!/bin/sh
+# ./osint "запрос" или ./osint для диалога
+cd "$(dirname "$0")" || exit 1
+exec docker compose --progress quiet -f docker-compose.agent.yml run --rm agent "$@"

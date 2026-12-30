@@ -53,16 +53,22 @@ api: запрос по API. browser: Chromium. manual: выводит ссылк
 
 ## Агент с локальной моделью
 
-Модель в Ollama выбирает инструмент, код проверяет цель и запускает его. Модели доступны только инструменты с `ai_allowed: true`. Сканирование портов ей недоступно.
+Вы пишете один запрос. Модель сама вызывает инструменты, смотрит результаты, идёт дальше по находкам и пишет выводы.
 
-    docker compose -f docker-compose.agent.yml run --rm --build agent "Кто регистратор example.com?"
-    docker compose -f docker-compose.agent.yml run --rm agent
+    ./osint "Проверь домен python.org и сделай отчёт"
+    ./osint "Кто регистратор example.com?"
+    ./osint
 
-Вторая команда открывает диалог. Нужны сеть Docker `skill-factory` с контейнером `ollama` и модель `qwen3-osint-agent`. Другой сервер и модель задаются через `OLLAMA_URL` и `OLLAMA_MODEL`.
+Последняя команда открывает диалог. Отчёты сохраняются в `reports/`.
+
+- Разделы «Кратко» и «Выводы» пишет модель, в них возможны ошибки. Разделы «Сигналы», «Данные» и «Что не удалось проверить» формирует код из ответов инструментов.
+- Домены и IP в тексте модели сверяются с данными. Незнакомые значения помечаются.
+- Модели доступны только инструменты с `ai_allowed: true` и цели из запроса, их поддомены и найденные IP. Сканирование портов ей недоступно.
+
+Нужны сеть Docker `skill-factory` с контейнером `ollama` и модель `qwen3-osint-agent`. Другой сервер и модель задаются через `OLLAMA_URL` и `OLLAMA_MODEL`. Ответы источников кэшируются на сутки (`CACHE_TTL`).
 
 Проверки:
 
+    docker compose -f docker-compose.agent.yml build agent
     docker compose -f docker-compose.agent.yml run --rm --entrypoint python agent -m unittest tests.test_unit
     docker compose -f docker-compose.agent.yml run --rm --entrypoint python agent -m tests.eval_agent
-
-Данные из ответов проверяйте: маленькая модель может ошибаться. Ответы кэшируются на сутки (`CACHE_TTL`).

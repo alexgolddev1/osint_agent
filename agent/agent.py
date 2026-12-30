@@ -1,5 +1,5 @@
 """Локальный OSINT-агент: модель сама вызывает инструменты и пишет отчёт, код проверяет цели."""
-import json, os, re, sys, time, urllib.parse, urllib.request
+import ipaddress, json, os, re, sys, time, urllib.parse, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from agent.registry import TOOLS, enabled, schemas
@@ -50,6 +50,11 @@ def execute(name, args, allowed):
         return {"error": f"Цель {value} не указана пользователем. Запрос отклонён"}
     if tool["query_needs"] and urllib.parse.urlsplit(value).query and not any(w in getattr(allowed, "text", "") for w in tool["query_needs"]):
         return {"error": f"ссылка с параметрами не отправлена, в ней могут быть личные данные. Чтобы отправить, назовите в запросе {tool['query_needs'][0]}"}
+    try:  # внутренние и зарезервированные адреса не сканируем и по ним не запрашиваем
+        if not ipaddress.ip_address(value).is_global:
+            return {"error": f"{value} — внутренний или зарезервированный адрес, запрос отклонён"}
+    except ValueError:
+        pass
     extra = []
     if tool["modes"]:
         chosen = str(args.get("mode", "")).strip()

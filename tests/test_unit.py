@@ -285,5 +285,15 @@ class T(unittest.TestCase):
             self.assertIn("error", agent.execute("nmap", {"host": "8.8.8.8", "mode": "ports"}, allowed))
         self.assertFalse([x for x in agent.missing({"a.com"}, []) if x[0] == "nmap"])  # активное сканирование не авто
 
+    def test_private_targets_refused(self):
+        nm = self.nmap()
+        self.assertEqual(nm.resolve("8.8.8.8"), "8.8.8.8")  # глобальный литерал — как есть
+        with self.assertRaises(SystemExit):
+            nm.resolve("192.168.88.71")  # внутренний адрес отклонён
+        allowed = agent.Allowed({"192.168.88.71"})  # даже если как-то попал в allowed
+        with unittest.mock.patch.object(agent, "run", return_value={}):
+            self.assertIn("внутрен", agent.execute("nmap", {"host": "192.168.88.71", "mode": "ports"}, allowed)["error"])
+            self.assertIn("внутрен", agent.execute("rdap_ip", {"ip": "192.168.88.71"}, allowed)["error"])
+
 if __name__ == "__main__":
     unittest.main()

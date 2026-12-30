@@ -1,4 +1,5 @@
 
+import ipaddress
 import os
 import subprocess
 import sys
@@ -209,21 +210,44 @@ def parse(target, stdout, stderr=""):
     }
 
 
+def resolve(target):
+    """Резолвит цель в публичный IPv4 через dns.google, а не через локальный резолвер сервера.
+    Иначе домен с внутренней DNS-записью увёл бы скан во внутреннюю сеть. Внутренние адреса отклоняются."""
+    try:
+        if ipaddress.ip_address(target).is_global:
+            return target
+        sys.exit(f"{target} — внутренний или зарезервированный адрес, сканирование отклонено")
+    except ValueError:
+        pass
+    answer = c.get(c.url("https://dns.google/resolve", name=target, type="A"), timeout=15).get("Answer") or []
+    for a in answer:
+        if a.get("type") == 1:
+            try:
+                if ipaddress.ip_address(a["data"]).is_global:
+                    return a["data"]
+            except ValueError:
+                pass
+    sys.exit(f"{target}: публичный IPv4 не найден (локально домен резолвится во внутренний адрес). Сканирование отклонено")
+
+
 def scan(mode, target):
     if mode not in MODES:
         sys.exit(f"неизвестный режим: {mode}")
 
     try:
-        # Проверяем и нормализуем цель
+        # Проверяем цель и резолвим в публичный IP (чтобы не уйти во внутреннюю сеть)
         normalized_target = c.host(target)
 
         if not normalized_target:
             sys.exit("не удалось определить цель сканирования")
 
-        # Формируем команду
+        scan_ip = resolve(normalized_target)
+
+        # Формируем команду; -n: nmap не резолвит сам, сканируем уже проверенный публичный IP
         args = [
             "nmap",
-            *MODES[mode]
+            *MODES[mode],
+            "-n"
         ]
 
         # Убираем -Pn для обнаружения устройств и traceroute
@@ -236,7 +260,7 @@ def scan(mode, target):
             ]
 
         args.extend(common_args)
-        args.append(normalized_target)
+        args.append(scan_ip)
 
         out = subprocess.run(
             args,

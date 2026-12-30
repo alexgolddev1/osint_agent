@@ -126,5 +126,15 @@ class T(unittest.TestCase):
         self.assertEqual({c_[0] for c_ in calls}, {"rdap", "dns", "crtsh", "web_domain", "rdap_ip", "shodan_internetdb", "web_ip"})
         self.assertEqual(agent.missing({"a.com"}, calls), [])
 
+    def test_every_tool_is_used(self):
+        folders = {p.name for p in (agent.ROOT / "tools").iterdir() if p.is_dir()}
+        self.assertEqual(folders, {t[2] for t in agent.TOOLS.values()})
+
+    def test_ip_link(self):
+        allowed = agent.targets("Проверь http://45.33.32.156/")
+        with unittest.mock.patch.object(agent, "run", return_value={}):
+            self.assertEqual(agent.execute("open_page", {"url": "http://45.33.32.156/"}, allowed), {})
+        self.assertIn("внутренней сети", browser.redirects("http://127.0.0.1/")[1])
+
 if __name__ == "__main__":
     unittest.main()

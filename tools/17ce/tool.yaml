@@ -1,7 +1,0 @@
-name: 17ce
-site: "https://www.17ce.com/site"
-type: manual
-input: "query"
-keys: []
-ai_allowed: false
-note: "Обращается к цели."

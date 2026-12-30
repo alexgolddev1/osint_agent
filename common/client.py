@@ -56,7 +56,10 @@ def link(v):
     p = urllib.parse.urlsplit(v)
     if p.scheme not in ("http", "https") or p.username or not p.hostname:
         sys.exit("Нужна ссылка http:// или https://")
-    domain(p.hostname)
+    try:
+        ipaddress.ip_address(p.hostname)
+    except ValueError:
+        domain(p.hostname)
     return v
 
 def cached(name, make):

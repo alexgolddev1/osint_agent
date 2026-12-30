@@ -1,7 +1,0 @@
-name: redirect_detective
-site: "https://redirectdetective.com/"
-type: manual
-input: "query"
-keys: []
-ai_allowed: false
-note: "Обращается к цели."

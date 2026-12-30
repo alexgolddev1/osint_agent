@@ -1,7 +1,0 @@
-name: mxtoolbox
-site: "https://mxtoolbox.com/"
-type: api
-input: "domain"
-keys: [MXTOOLBOX_KEY]
-ai_allowed: true
-note: ""

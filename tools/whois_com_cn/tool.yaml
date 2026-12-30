@@ -1,7 +1,0 @@
-name: whois_com_cn
-site: "https://whois.com.cn/"
-type: browser
-input: "domain"
-keys: []
-ai_allowed: false
-note: "Перед регулярным использованием проверьте условия сайта."

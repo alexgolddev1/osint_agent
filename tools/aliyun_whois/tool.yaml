@@ -1,7 +1,0 @@
-name: aliyun_whois
-site: "https://whois.aliyun.com/"
-type: browser
-input: "domain"
-keys: []
-ai_allowed: true
-note: "Через Chromium. Условия сайта проверьте сами, частые запросы не делайте."

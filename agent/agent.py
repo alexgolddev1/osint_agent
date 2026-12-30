@@ -36,17 +36,9 @@ def enabled():
             if manifest(t[2]).get("ai_allowed") == "true" and (not t[4] or os.getenv(t[4]))}
 
 def schemas():
-    result = [{"type": "function", "function": {"name": n, "description": t[0], "parameters": {
+    return [{"type": "function", "function": {"name": n, "description": t[0], "parameters": {
         "type": "object", "properties": {t[1]: {"type": "string"}}, "required": [t[1]]}}}
         for n, t in enabled().items()]
-    result.append({"type": "function", "function": {"name": "suggest_links",
-        "description": "Ссылки на сайты для ручной проверки. Только если пользователь просит ссылки или сайты",
-        "parameters": {"type": "object", "properties": {}}}})
-    return result
-
-def links():
-    items = [manifest(p.name) for p in sorted((ROOT / "tools").iterdir()) if (p / "tool.yaml").exists()]
-    return {"links": {m["name"]: m["site"] for m in items if m.get("type") == "manual"}}
 
 def targets(text):
     """Домены и IP, которые написал сам пользователь."""
@@ -63,8 +55,6 @@ def targets(text):
 
 def execute(name, args, allowed):
     """Цель: из запроса пользователя, её поддомен или IP из DNS: так чужой текст не управляет агентом."""
-    if name == "suggest_links":
-        return links()
     if name not in enabled():
         return {"error": f"Нет инструмента {name}"}
     _, kind, folder, prefix, _ = TOOLS[name]
@@ -228,7 +218,7 @@ def facts(calls):
     """Точные данные для отчёта, без участия модели."""
     lines = []
     for n, a, r in calls:
-        if "error" in r or n == "suggest_links":
+        if "error" in r:
             continue
         v = next(iter(a.values()), "")
         if n == "rdap":

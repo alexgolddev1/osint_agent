@@ -1,7 +1,0 @@
-name: dnslytics
-site: "https://dnslytics.com/"
-type: api
-input: "type id"
-keys: [DNSLYTICS_KEY]
-ai_allowed: true
-note: "Метод reversehistory платный (кредиты)."

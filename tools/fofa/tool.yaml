@@ -1,7 +1,0 @@
-name: fofa
-site: "https://en.fofa.info/"
-type: manual
-input: "query"
-keys: []
-ai_allowed: false
-note: "API есть, коннектор не написан."

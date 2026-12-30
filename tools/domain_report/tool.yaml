@@ -1,7 +1,0 @@
-name: domain_report
-site: "https://rdap.org/"
-type: api
-input: "domain"
-keys: []
-ai_allowed: true
-note: "Сводка: rdap, dns, crtsh, затем rdap_ip и shodan_internetdb для первых трёх IP."

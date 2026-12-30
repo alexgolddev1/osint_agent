@@ -1,5 +1,5 @@
 """Получает данные с сайтов через Chromium. Капчу и защиту от ботов не обходит: возвращает ошибку."""
-import ipaddress, re, socket, sys, urllib.error, urllib.parse, urllib.request
+import ipaddress, re, socket, urllib.error, urllib.parse, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 from common import client as c
@@ -159,11 +159,3 @@ def read_page(address):
                     "external_domains": sorted({h for h in links if h and h != host})[:25], "text": text[:6000]}
         return with_page(work)
     return c.cached("page:" + address, make)
-
-def main(site):
-    if len(sys.argv) < 2:
-        sys.exit("Не указан аргумент")
-    data = lookup(site, {"ip": c.ip, "domain": c.domain}[SITES[site][0]](sys.argv[1]))
-    if "error" in data:
-        sys.exit(data["error"])
-    c.out(data)

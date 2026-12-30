@@ -1,32 +1,8 @@
 services:
-  open_page:
+  rdap:
     build:
       context: .
-      dockerfile: tools/open_page/Dockerfile
-    volumes:
-      - ./cache:/app/cache
-  browser_sites:
-    build:
-      context: .
-      dockerfile: tools/browser_sites/Dockerfile
-    volumes:
-      - ./cache:/app/cache
-  domain_report:
-    build:
-      context: .
-      dockerfile: tools/domain_report/Dockerfile
-    volumes:
-      - ./cache:/app/cache
-  rdap_ip:
-    build:
-      context: .
-      dockerfile: tools/rdap_ip/Dockerfile
-    volumes:
-      - ./cache:/app/cache
-  crtsh:
-    build:
-      context: .
-      dockerfile: tools/crtsh/Dockerfile
+      dockerfile: tools/rdap/Dockerfile
     volumes:
       - ./cache:/app/cache
   dns:
@@ -35,16 +11,34 @@ services:
       dockerfile: tools/dns/Dockerfile
     volumes:
       - ./cache:/app/cache
-  rdap:
+  crtsh:
     build:
       context: .
-      dockerfile: tools/rdap/Dockerfile
+      dockerfile: tools/crtsh/Dockerfile
+    volumes:
+      - ./cache:/app/cache
+  rdap_ip:
+    build:
+      context: .
+      dockerfile: tools/rdap_ip/Dockerfile
     volumes:
       - ./cache:/app/cache
   shodan_internetdb:
     build:
       context: .
       dockerfile: tools/shodan_internetdb/Dockerfile
+    volumes:
+      - ./cache:/app/cache
+  browser_sites:
+    build:
+      context: .
+      dockerfile: tools/browser_sites/Dockerfile
+    volumes:
+      - ./cache:/app/cache
+  open_page:
+    build:
+      context: .
+      dockerfile: tools/open_page/Dockerfile
     volumes:
       - ./cache:/app/cache
   ipinfo:
@@ -55,22 +49,6 @@ services:
       - ./cache:/app/cache
     environment:
       IPINFO_TOKEN: ${IPINFO_TOKEN:-}
-  mxtoolbox:
-    build:
-      context: .
-      dockerfile: tools/mxtoolbox/Dockerfile
-    volumes:
-      - ./cache:/app/cache
-    environment:
-      MXTOOLBOX_KEY: ${MXTOOLBOX_KEY:-}
-  completedns:
-    build:
-      context: .
-      dockerfile: tools/completedns/Dockerfile
-    volumes:
-      - ./cache:/app/cache
-    environment:
-      COMPLETEDNS_KEY: ${COMPLETEDNS_KEY:-}
   viewdns:
     build:
       context: .
@@ -79,168 +57,3 @@ services:
       - ./cache:/app/cache
     environment:
       VIEWDNS_KEY: ${VIEWDNS_KEY:-}
-  dnslytics:
-    build:
-      context: .
-      dockerfile: tools/dnslytics/Dockerfile
-    volumes:
-      - ./cache:/app/cache
-    environment:
-      DNSLYTICS_KEY: ${DNSLYTICS_KEY:-}
-  ipip:
-    build:
-      context: .
-      dockerfile: tools/ipip/Dockerfile
-    volumes:
-      - ./cache:/app/cache
-  whois_com_cn:
-    build:
-      context: .
-      dockerfile: tools/whois_com_cn/Dockerfile
-    volumes:
-      - ./cache:/app/cache
-    ipc: host
-  zoomeye:
-    build:
-      context: .
-      dockerfile: tools/zoomeye/Dockerfile
-    volumes:
-      - ./cache:/app/cache
-  fofa:
-    build:
-      context: .
-      dockerfile: tools/fofa/Dockerfile
-    volumes:
-      - ./cache:/app/cache
-  criminalip:
-    build:
-      context: .
-      dockerfile: tools/criminalip/Dockerfile
-    volumes:
-      - ./cache:/app/cache
-  domaintools:
-    build:
-      context: .
-      dockerfile: tools/domaintools/Dockerfile
-    volumes:
-      - ./cache:/app/cache
-  myip_ms:
-    build:
-      context: .
-      dockerfile: tools/myip_ms/Dockerfile
-    volumes:
-      - ./cache:/app/cache
-  aizhan:
-    build:
-      context: .
-      dockerfile: tools/aizhan/Dockerfile
-    volumes:
-      - ./cache:/app/cache
-  redirect_detective:
-    build:
-      context: .
-      dockerfile: tools/redirect_detective/Dockerfile
-    volumes:
-      - ./cache:/app/cache
-  17ce:
-    build:
-      context: .
-      dockerfile: tools/17ce/Dockerfile
-    volumes:
-      - ./cache:/app/cache
-  whois_com:
-    build:
-      context: .
-      dockerfile: tools/whois_com/Dockerfile
-    volumes:
-      - ./cache:/app/cache
-  aliyun_whois:
-    build:
-      context: .
-      dockerfile: tools/aliyun_whois/Dockerfile
-    volumes:
-      - ./cache:/app/cache
-  whoissoft:
-    build:
-      context: .
-      dockerfile: tools/whoissoft/Dockerfile
-    volumes:
-      - ./cache:/app/cache
-  whois_22:
-    build:
-      context: .
-      dockerfile: tools/whois_22/Dockerfile
-    volumes:
-      - ./cache:/app/cache
-  dnsstuff:
-    build:
-      context: .
-      dockerfile: tools/dnsstuff/Dockerfile
-    volumes:
-      - ./cache:/app/cache
-  ip_adress:
-    build:
-      context: .
-      dockerfile: tools/ip_adress/Dockerfile
-    volumes:
-      - ./cache:/app/cache
-  opengps:
-    build:
-      context: .
-      dockerfile: tools/opengps/Dockerfile
-    volumes:
-      - ./cache:/app/cache
-  imfirewall:
-    build:
-      context: .
-      dockerfile: tools/imfirewall/Dockerfile
-    volumes:
-      - ./cache:/app/cache
-  cnnic:
-    build:
-      context: .
-      dockerfile: tools/cnnic/Dockerfile
-    volumes:
-      - ./cache:/app/cache
-  chacuo_ipblock:
-    build:
-      context: .
-      dockerfile: tools/chacuo_ipblock/Dockerfile
-    volumes:
-      - ./cache:/app/cache
-  chacuo_ips:
-    build:
-      context: .
-      dockerfile: tools/chacuo_ips/Dockerfile
-    volumes:
-      - ./cache:/app/cache
-  icp_miit:
-    build:
-      context: .
-      dockerfile: tools/icp_miit/Dockerfile
-    volumes:
-      - ./cache:/app/cache
-  icp_bugscaner:
-    build:
-      context: .
-      dockerfile: tools/icp_bugscaner/Dockerfile
-    volumes:
-      - ./cache:/app/cache
-  t1h2ua:
-    build:
-      context: .
-      dockerfile: tools/t1h2ua/Dockerfile
-    volumes:
-      - ./cache:/app/cache
-  pageglimpse:
-    build:
-      context: .
-      dockerfile: tools/pageglimpse/Dockerfile
-    volumes:
-      - ./cache:/app/cache
-  iknowwhatyoudownload:
-    build:
-      context: .
-      dockerfile: tools/iknowwhatyoudownload/Dockerfile
-    volumes:
-      - ./cache:/app/cache

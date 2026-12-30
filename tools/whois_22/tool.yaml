@@ -1,7 +1,0 @@
-name: whois_22
-site: "https://whois.22.cn/"
-type: manual
-input: "query"
-keys: []
-ai_allowed: false
-note: ""

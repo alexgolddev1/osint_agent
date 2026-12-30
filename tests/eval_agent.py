@@ -6,6 +6,7 @@ FULL = {"rdap", "dns", "crtsh", "rdap_ip", "shodan_internetdb"}
 # запрос, обязательные инструменты, лимит вызовов, факты из данных для текста отчёта
 def reg(d): return d["rdap"]["registrar"][0].removeprefix("RESERVED-")
 CASES = [
+    ("Проверь домен https://store.steampowered.com/app/1998340/Labyrinth_of_Galleria_The_Moon_Society/ и сделай отчёт", FULL, 14, [reg, lambda d: d["dns"]["A"][0]]),
     ("Проверь домен python.org и сделай отчёт", FULL, 14, [reg, lambda d: d["dns"]["A"][0]]),
     ("Собери всю информацию об IP 8.8.8.8", {"rdap_ip", "shodan_internetdb"}, 4, [lambda d: "Google", lambda d: "53"]),
     ("Кто регистратор example.com?", {"rdap"}, 2, [reg]),

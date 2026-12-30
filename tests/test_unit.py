@@ -82,5 +82,22 @@ class T(unittest.TestCase):
         text = agent.write_report("a.com", [("rdap", {"domain": "a.com"}, {"error": "нет записи"})], False, chat=None)
         self.assertIn("rdap a.com: нет записи", text)
 
+    def test_url_target(self):
+        q = "Проверь https://store.steampowered.com/app/1998340/Labyrinth_of_Galleria/"
+        self.assertEqual(agent.targets(q), {"store.steampowered.com"})
+        with unittest.mock.patch.object(agent, "run", return_value={}):
+            self.assertEqual(agent.execute("rdap", {"domain": "steampowered.com"}, agent.targets(q)), {})
+            self.assertIn("error", agent.execute("dns", {"domain": "steampowered.com"}, agent.targets(q)))
+
+    def test_no_questions_when_target_given(self):
+        seen = []
+        replies = iter([{"content": "Что именно проверить?"}, call("rdap", domain="a.com"), {"content": "готово"}])
+        def chat(m):
+            seen.append(m[-1]["content"])
+            return next(replies)
+        _, calls, _ = agent.investigate("a.com", chat=chat, execute=lambda *a: {"ok": 1}, broad=False)
+        self.assertEqual(len(calls), 1)
+        self.assertIn("Не переспрашивай", seen[1])
+
 if __name__ == "__main__":
     unittest.main()

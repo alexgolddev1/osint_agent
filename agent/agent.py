@@ -68,7 +68,8 @@ def execute(name, args, allowed):
         value = {"domain": c.domain, "ip": c.ip}[kind](str(args.get(kind, "")))
     except SystemExit as e:
         return {"error": str(e)}
-    if value not in allowed and not (kind == "domain" and any(value.endswith("." + a) for a in allowed)):
+    related = any(value.endswith("." + a) or (name == "rdap" and a.endswith("." + value)) for a in allowed)
+    if value not in allowed and not (kind == "domain" and related):
         return {"error": f"Цель {value} не указана пользователем. Запрос отклонён"}
     result = run(folder, *prefix, value)
     if name == "dns":
@@ -119,7 +120,7 @@ def investigate(question, history=(), log=None, chat=chat, execute=execute, broa
     allowed = targets(" ".join(m["content"] for m in messages if m["role"] == "user"))
     if broad is None:
         broad = bool(goals) and is_broad(question)
-    calls, text = [], ""
+    calls, text, nudged = [], "", False
     for _ in range(MAX_STEPS):
         msg = chat(messages)
         messages.append(msg)
@@ -127,6 +128,10 @@ def investigate(question, history=(), log=None, chat=chat, execute=execute, broa
         batch = [(c_["function"]["name"], c_["function"].get("arguments") or {}) for c_ in msg.get("tool_calls") or []]
         if not batch:
             todo = missing(goals, calls) if broad else []
+            if not broad and goals and not calls and not nudged:
+                nudged = True
+                messages.append({"role": "user", "content": f"Цель уже указана: {', '.join(sorted(goals))}. Не переспрашивай, вызови подходящий инструмент."})
+                continue
             if not todo:
                 break
             messages.append({"role": "user", "content": "Исследование не закончено. Вызови инструменты: "
@@ -207,7 +212,7 @@ def facts(calls):
             continue
         v = next(iter(a.values()), "")
         if n == "rdap":
-            lines.append(f"- **{v}, регистрация:** {join(r['registrar'])}; создан {(r['registered'] or '?')[:10]}, истекает {(r['expires'] or '?')[:10]}")
+            lines.append(f"- **{(r.get('domain') or v).lower()}, регистрация:** {join(r['registrar'])}; создан {(r['registered'] or '?')[:10]}, истекает {(r['expires'] or '?')[:10]}")
         elif n == "dns":
             lines.append(f"- **{v}, DNS:** " + "; ".join(f"{k}: {join(r[k], 6)}" for k in ("A", "AAAA", "MX", "NS", "DMARC") if isinstance(r.get(k), list)))
         elif n == "crtsh":

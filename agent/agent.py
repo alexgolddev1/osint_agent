@@ -50,7 +50,11 @@ def execute(name, args, allowed):
         return {"error": f"Цель {value} не указана пользователем. Запрос отклонён"}
     if tool["query_needs"] and urllib.parse.urlsplit(value).query and not any(w in getattr(allowed, "text", "") for w in tool["query_needs"]):
         return {"error": f"ссылка с параметрами не отправлена, в ней могут быть личные данные. Чтобы отправить, назовите в запросе {tool['query_needs'][0]}"}
-    result = run(tool["folder"], *tool["args"], value, timeout=tool["timeout"])
+    extra = []
+    if tool["modes"]:
+        chosen = str(args.get("mode", "")).strip()
+        extra = [chosen if chosen in {m["name"] for m in tool["modes"]} else tool["mode_default"]]
+    result = run(tool["folder"], *tool["args"], *extra, value, timeout=tool["timeout"])
     if name == "dns":
         for k in ("A", "AAAA"):
             if isinstance(result.get(k), list):
@@ -190,12 +194,14 @@ def signals(calls):
                 found.append(f"{v}: вредоносным считают {r['malicious']} из сервисов VirusTotal, возможно ложное срабатывание")
             if r.get("targeted_brand"):
                 found.append(f"{v}: возможна маскировка под бренд {join(list(r['targeted_brand'].values()))}")
-        if n.startswith("nmap_"):
-            risky = [p["port"] for p in r.get("ports", []) if p.get("risky")]
-            if risky:
-                found.append(f"{v}: открыты потенциально опасные службы: {join(risky)}")
-            if r.get("vulns"):
-                found.append(f"{v}: nmap отметил уязвимости: {join(r['vulns'], 8)}")
+        if n == "nmap":
+            for h in r.get("hosts", [r]):
+                label = h.get("ip") or v
+                risky = [p["port"] for p in h.get("ports", []) if p.get("risky")]
+                if risky:
+                    found.append(f"{label}: открыты потенциально опасные службы: {join(risky)}")
+                if h.get("vulns"):
+                    found.append(f"{label}: nmap отметил уязвимости: {join([x['script'] + ' (' + (x['port'] or 'host') + ')' for x in h['vulns']], 8)}")
         if n == "open_page":
             first, last = (urllib.parse.urlsplit(u).hostname for u in (v, r["final_url"]))
             if first.removeprefix("www.") != last.removeprefix("www."):
@@ -244,15 +250,19 @@ def facts(calls):
             lines.append(f"- **Внешние домены на странице:** {join(r['external_domains'], 25)}")
         elif n == "shodan_internetdb":
             lines.append(f"- **{v}, Shodan:** порты {join(r['ports'], 20)}; хосты: {join(r['hostnames'], 8)}; возможные уязвимости: {join(r['vulns'], 10) if r['vulns'] else 'не указаны'}")
-        elif n.startswith("nmap_"):
-            title = "уязвимости" if n == "nmap_vulns" else "порты"
-            shown = [f"{p['port']} {p.get('service', '')} {p.get('version', '')}".strip() for p in r.get("ports", [])]
-            lines.append(f"- **{v}, nmap ({title}):** {r.get('state', '')}; " + (", ".join(shown) or "открытых портов не найдено"))
-            if r.get("os"):
-                lines.append(f"  - ОС: {join([o['name'] + ' (' + o['accuracy'] + '%)' for o in r['os']])}")
-            for p in r.get("ports", []):
-                for finding in p.get("findings", []):
-                    lines.append(f"  - {p['port']}: {finding}")
+        elif n == "nmap":
+            for h in r.get("hosts", [r]):
+                label = h.get("ip") or h.get("target") or v
+                shown = [f"{p['port']} {p.get('service', '')} {p.get('version', '')}".strip() for p in h.get("ports", [])]
+                lines.append(f"- **{label}, nmap ({r.get('scan_mode', '')}):** {h.get('state', '')}; " + (", ".join(shown) or "открытых портов не найдено"))
+                os_names = [o["name"] + " (" + str(o["accuracy"]) + "%)" for o in h.get("os", []) if o.get("name")]
+                if os_names:
+                    lines.append(f"  - ОС: {join(os_names)}")
+                for p in h.get("ports", []):
+                    for fd in p.get("findings", []):
+                        lines.append(f"  - {p['port']} {fd['id']}: {fd['output'][:200]}")
+                for fd in h.get("host_findings", []):
+                    lines.append(f"  - {fd['id']}: {fd['output'][:200]}")
         else:
             lines.append(f"- **{v}, {n}:** {clip(r, 600)}")
     return "\n".join(lines) or "Данных нет."

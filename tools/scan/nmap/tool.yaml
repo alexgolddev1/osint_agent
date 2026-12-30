@@ -1,14 +1,27 @@
 note: >-
-  Активное сканирование nmap. Сканируйте только свои системы или с письменного разрешения владельца;
-  жалобы приходят на IP сервера. Нет обхода защиты, подбора паролей и DoS.
+  Активное сканирование nmap. Сканируйте только собственные системы или с письменного разрешения
+  владельца; жалобы приходят на IP сервера. Без обхода защиты, подбора паролей, эксплуатации и DoS.
 functions:
-  - name: nmap_ports
+  - name: nmap
     input: host
-    args: [ports]
     timeout: 300
-    description: "Активное сканирование nmap: открытые порты, службы, версии, ОС. Запускай только если пользователь прямо просит просканировать цель"
-  - name: nmap_vulns
-    input: host
-    args: [vulns]
-    timeout: 300
-    description: "Активное сканирование nmap на известные уязвимости служб. Запускай только по прямой просьбе проверить цель на уязвимости"
+    mode_default: ports
+    description: >-
+      Активное сканирование одной цели (домен или IP) через nmap. Выбери режим в поле mode.
+      Запускай только если пользователь прямо просит просканировать цель; в обычную проверку не включай.
+    modes:
+      - {name: ports, description: "порты, службы, версии, ОС (по умолчанию)"}
+      - {name: all_tcp, description: "все 65535 TCP-портов, долго"}
+      - {name: vulns, description: "известные уязвимости служб (NSE vuln)"}
+      - {name: safe, description: "безопасные NSE-проверки"}
+      - {name: os, description: "определение ОС, результат предположительный"}
+      - {name: web, description: "веб-службы HTTP/HTTPS: заголовки, методы"}
+      - {name: ssl, description: "TLS: сертификат и наборы шифров"}
+      - {name: ssh, description: "SSH: версия и алгоритмы, без подбора"}
+      - {name: smb, description: "SMB/Windows: протоколы и конфигурация"}
+      - {name: ftp, description: "FTP: служба и версия"}
+      - {name: smtp, description: "SMTP: служба и возможности"}
+      - {name: rdp, description: "RDP: параметры удалённого стола"}
+      - {name: ldap, description: "LDAP: rootDSE"}
+      - {name: databases, description: "СУБД: MySQL, PostgreSQL, MSSQL, Mongo, Redis и др."}
+      - {name: banner, description: "баннеры служб на частых портах"}

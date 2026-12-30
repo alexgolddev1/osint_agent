@@ -259,25 +259,31 @@ class T(unittest.TestCase):
                '</ports><os><osmatch name="Linux 3.X" accuracy="95"/></os></host></nmaprun>')
         r = self.nmap().parse("45.33.32.156", xml)
         self.assertEqual([p["port"] for p in r["ports"]], ["22/tcp", "23/tcp", "80/tcp"])  # closed отброшен
-        self.assertEqual(r["vulns"], ["80/tcp http-vuln-x"])
+        self.assertEqual([x["script"] for x in r["vulns"]], ["http-vuln-x"])  # vulns — список словарей
         self.assertTrue(next(p for p in r["ports"] if p["port"] == "23/tcp")["risky"])
-        calls = [("nmap_vulns", {"host": "45.33.32.156"}, r)]
+        calls = [("nmap", {"host": "45.33.32.156", "mode": "vulns"}, {**r, "scan_mode": "vulns"})]
         s = " ".join(agent.signals(calls))
         self.assertIn("опасные службы", s)
-        self.assertIn("уязвимости", s)
+        self.assertIn("http-vuln-x", s)
         f = agent.facts(calls)
         self.assertIn("OpenSSH 6.6.1p1", f)
         self.assertIn("Linux 3.X (95%)", f)
         self.assertIn("VULNERABLE", f)
         self.assertEqual(self.nmap().parse("x", "<nmaprun></nmaprun>")["ports"], [])  # хост не отвечает
 
-    def test_nmap_guard_and_not_auto(self):
+    def test_nmap_one_tool_mode_and_guard(self):
+        self.assertEqual([n for n in registry.enabled() if n.startswith("nmap")], ["nmap"])  # один инструмент, не 23
+        sch = next(s["function"] for s in agent.schemas() if s["function"]["name"] == "nmap")
+        self.assertIn("ports", sch["parameters"]["properties"]["mode"]["enum"])
         with unittest.mock.patch.object(agent, "run", return_value={}) as run:
-            allowed = agent.Allowed(agent.targets("просканируй scanme.nmap.org"))
-            self.assertEqual(agent.execute("nmap_ports", {"host": "scanme.nmap.org"}, allowed), {})
+            allowed = agent.Allowed(agent.targets("просканируй порты scanme.nmap.org на уязвимости"))
+            self.assertEqual(agent.execute("nmap", {"host": "scanme.nmap.org", "mode": "vulns"}, allowed), {})
+            self.assertEqual(run.call_args.args, ("scan/nmap", "vulns", "scanme.nmap.org"))  # режим прокинут
             self.assertEqual(run.call_args.kwargs["timeout"], 300)
-            self.assertIn("error", agent.execute("nmap_ports", {"host": "8.8.8.8"}, allowed))
-        self.assertFalse([x for x in agent.missing({"a.com"}, []) if x[0].startswith("nmap_")])  # активное сканирование не авто
+            agent.execute("nmap", {"host": "scanme.nmap.org", "mode": "выдумка"}, allowed)
+            self.assertEqual(run.call_args.args[1], "ports")  # неизвестный режим → по умолчанию
+            self.assertIn("error", agent.execute("nmap", {"host": "8.8.8.8", "mode": "ports"}, allowed))
+        self.assertFalse([x for x in agent.missing({"a.com"}, []) if x[0] == "nmap"])  # активное сканирование не авто
 
 if __name__ == "__main__":
     unittest.main()

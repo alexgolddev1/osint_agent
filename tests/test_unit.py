@@ -172,6 +172,7 @@ class T(unittest.TestCase):
         self.assertIn("→ dns a.com", out)
         self.assertIn("отчёт a.com 2", out)
         self.assertTrue(out.endswith("data: [DONE]\n\n"))
+        self.assertNotIn("reports/", out)
         self.assertIn("отчёт a.com", json.loads(self.request({"messages": messages}, ask))["choices"][0]["message"]["content"])
         with self.assertRaises(urllib.error.HTTPError):
             self.request({"messages": []}, ask)

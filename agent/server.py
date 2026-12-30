@@ -27,8 +27,7 @@ def answer(question, history, step):
     try:
         if question.startswith("### Task:"):  # служебные запросы Open WebUI, например заголовок чата
             return agent.chat([{"role": "user", "content": question[:6000]}], tools=False)["content"]
-        text, calls, path = agent.ask(question, history, step)
-        return text + (f"\n\n---\n*Проверок: {len(calls)}. Файл на сервере: {path}*" if path else "")
+        return agent.ask(question, history, step)[0]
     finally:
         BUSY.release()
 

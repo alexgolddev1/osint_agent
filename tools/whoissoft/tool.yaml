@@ -1,0 +1,7 @@
+name: whoissoft
+site: "http://whoissoft.com/cn/"
+type: manual
+input: "query"
+keys: []
+ai_allowed: false
+note: ""

@@ -1,0 +1,7 @@
+name: ipip
+site: "https://www.ipip.net/"
+type: api
+input: "ip"
+keys: []
+ai_allowed: true
+note: "Бесплатно 50 запросов в день, IPv4, для тестов, без HTTPS."

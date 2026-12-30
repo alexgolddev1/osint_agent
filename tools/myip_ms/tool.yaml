@@ -1,0 +1,7 @@
+name: myip_ms
+site: "https://myip.ms/"
+type: manual
+input: "query"
+keys: []
+ai_allowed: false
+note: "API есть, коннектор не написан."

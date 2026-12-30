@@ -1,0 +1,7 @@
+name: viewdns
+site: "https://viewdns.info/"
+type: api
+input: "command value"
+keys: [VIEWDNS_KEY]
+ai_allowed: true
+note: "Проверена документация iphistory. Остальные команды сверьте с документацией."

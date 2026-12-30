@@ -1,0 +1,7 @@
+name: iknowwhatyoudownload
+site: "https://iknowwhatyoudownload.com/en/peer/"
+type: manual
+input: "query"
+keys: []
+ai_allowed: false
+note: "Чувствительные данные."

@@ -1,0 +1,7 @@
+name: domaintools
+site: "https://whois.domaintools.com/"
+type: manual
+input: "query"
+keys: []
+ai_allowed: false
+note: "API в корпоративных аккаунтах."

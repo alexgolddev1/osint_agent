@@ -1,0 +1,7 @@
+name: ip_adress
+site: "https://www.ip-adress.com/ip-address/lookup"
+type: manual
+input: "query"
+keys: []
+ai_allowed: false
+note: ""

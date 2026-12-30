@@ -1,0 +1,7 @@
+name: dnsstuff
+site: "https://www.dnsstuff.com/"
+type: manual
+input: "query"
+keys: []
+ai_allowed: false
+note: ""

@@ -1,0 +1,7 @@
+name: icp_miit
+site: "https://beian.miit.gov.cn/"
+type: manual
+input: "query"
+keys: []
+ai_allowed: false
+note: "Есть CAPTCHA, только вручную."

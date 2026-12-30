@@ -1,0 +1,7 @@
+name: criminalip
+site: "https://www.criminalip.io/"
+type: manual
+input: "query"
+keys: []
+ai_allowed: false
+note: "API есть, коннектор не написан."

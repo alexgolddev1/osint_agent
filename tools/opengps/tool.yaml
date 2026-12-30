@@ -1,0 +1,7 @@
+name: opengps
+site: "https://www.opengps.cn/"
+type: manual
+input: "query"
+keys: []
+ai_allowed: false
+note: ""

@@ -1,0 +1,20 @@
+# Агент рядом с Ollama. Сеть skill-factory создаёт compose-файл Ollama.
+name: osint-agent
+services:
+  agent:
+    build:
+      context: .
+      dockerfile: agent/Dockerfile
+    environment:
+      OLLAMA_URL: ${OLLAMA_URL:-http://ollama:11434}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3-osint-agent}
+      IPINFO_TOKEN: ${IPINFO_TOKEN:-}
+      VIEWDNS_KEY: ${VIEWDNS_KEY:-}
+    volumes:
+      - agent_cache:/app/cache
+    networks: [skill-factory]
+volumes:
+  agent_cache:
+networks:
+  skill-factory:
+    external: true

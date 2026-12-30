@@ -1,0 +1,7 @@
+name: aizhan
+site: "https://whois.aizhan.com/"
+type: manual
+input: "query"
+keys: []
+ai_allowed: false
+note: "API не подтверждён."

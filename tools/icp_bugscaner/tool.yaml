@@ -1,0 +1,7 @@
+name: icp_bugscaner
+site: "http://icp.bugscaner.com/"
+type: manual
+input: "query"
+keys: []
+ai_allowed: false
+note: ""

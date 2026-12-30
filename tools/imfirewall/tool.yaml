@@ -1,0 +1,7 @@
+name: imfirewall
+site: "http://www.imfirewall.com/ip-mac-lookup/"
+type: manual
+input: "query"
+keys: []
+ai_allowed: false
+note: ""

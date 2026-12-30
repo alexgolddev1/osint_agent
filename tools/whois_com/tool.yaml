@@ -1,0 +1,7 @@
+name: whois_com
+site: "https://www.whois.com/whois/"
+type: manual
+input: "query"
+keys: []
+ai_allowed: false
+note: ""

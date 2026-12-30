@@ -1,0 +1,7 @@
+name: ipinfo
+site: "https://ipinfo.io/"
+type: api
+input: "ip"
+keys: [IPINFO_TOKEN]
+ai_allowed: true
+note: ""

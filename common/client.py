@@ -1,0 +1,51 @@
+"""Общие функции: проверка ввода, HTTP, кэш."""
+import hashlib, ipaddress, json, os, re, sys, time, urllib.parse, urllib.request
+from pathlib import Path
+
+CACHE = Path(os.getenv("CACHE_DIR", "cache"))
+CACHE_TTL = int(os.getenv("CACHE_TTL", "86400"))  # секунды
+
+def domain(v):
+    v = v.strip().lower().rstrip(".")
+    try:
+        v = v.encode("idna").decode()
+    except UnicodeError:
+        sys.exit("Нужен домен, например example.com")
+    if not re.fullmatch(r"([a-z0-9-]+\.)+[a-z][a-z0-9-]+", v):
+        sys.exit("Нужен домен, например example.com")
+    return v
+
+def ip(v):
+    try:
+        return str(ipaddress.ip_address(v.strip()))
+    except ValueError:
+        sys.exit("Нужен IP-адрес")
+
+def key(name):
+    v = os.getenv(name)
+    if not v:
+        sys.exit(f"Не задан ключ {name} (файл .env)")
+    return v
+
+def url(base, **params):
+    return base + "?" + urllib.parse.urlencode(params)
+
+def get(address, headers=None, timeout=30):
+    """Возвращает JSON из кэша или запроса. Ключи в вывод не попадают."""
+    CACHE.mkdir(parents=True, exist_ok=True)
+    path = CACHE / (hashlib.sha256(address.encode()).hexdigest() + ".json")
+    if path.exists() and time.time() - path.stat().st_mtime < CACHE_TTL:
+        return json.loads(path.read_text(encoding="utf-8"))
+    req = urllib.request.Request(address, headers={"User-Agent": "osint-toolkit/0.1", **(headers or {})})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            data = json.load(r)
+    except Exception as e:
+        sys.exit(f"Ошибка запроса: {type(e).__name__} {getattr(e, 'code', '')}".strip())
+    tmp = path.with_suffix(f".{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(path)
+    return data
+
+def out(data):
+    print(json.dumps(data, ensure_ascii=False, indent=2))

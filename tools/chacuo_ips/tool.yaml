@@ -1,0 +1,7 @@
+name: chacuo_ips
+site: "http://ips.chacuo.net/"
+type: manual
+input: "query"
+keys: []
+ai_allowed: false
+note: ""

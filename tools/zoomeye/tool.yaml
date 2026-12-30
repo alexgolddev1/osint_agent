@@ -1,0 +1,7 @@
+name: zoomeye
+site: "http://www.zoomeye.org/"
+type: manual
+input: "query"
+keys: []
+ai_allowed: false
+note: "API есть, коннектор не написан."

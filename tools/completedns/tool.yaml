@@ -1,0 +1,7 @@
+name: completedns
+site: "https://completedns.com/"
+type: api
+input: "domain"
+keys: [COMPLETEDNS_KEY]
+ai_allowed: true
+note: ""

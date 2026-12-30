@@ -1,0 +1,7 @@
+name: crtsh
+site: "https://crt.sh/"
+type: api
+input: "domain"
+keys: []
+ai_allowed: true
+note: "Имена из журналов сертификатов. Если crt.sh недоступен, используется Cert Spotter."

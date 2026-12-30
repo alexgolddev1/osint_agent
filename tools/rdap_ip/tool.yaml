@@ -1,0 +1,7 @@
+name: rdap_ip
+site: "https://rdap.org/"
+type: api
+input: "ip"
+keys: []
+ai_allowed: true
+note: "Владелец IP-адреса и сети."

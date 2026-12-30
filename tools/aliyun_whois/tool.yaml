@@ -1,0 +1,7 @@
+name: aliyun_whois
+site: "https://whois.aliyun.com/"
+type: manual
+input: "query"
+keys: []
+ai_allowed: false
+note: ""

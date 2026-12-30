@@ -12,7 +12,7 @@ MAX_STEPS = 10
 MAX_CALLS = 60  # потолок на всю автономную разведку
 MAX_RESULT = 3000  # символов на один ответ инструмента
 LOOP_RESULT = 900  # короче, пока модель выбирает инструменты: контекст 8192 токена
-MAX_SUBDOMAINS = 12  # сколько поддоменов из crt.sh раскапывать
+MAX_SUBDOMAINS = 25  # сколько поддоменов (crt.sh + VirusTotal) раскапывать
 MAX_IPS = 10  # сколько публичных IP области проверять
 MAX_NMAP = 6  # сколько хостов активно сканировать
 # при этих словах в запросе разведка включает активный nmap; иначе остаётся пассивной
@@ -137,11 +137,17 @@ def recon(goals, calls, allowed, active, log=None, execute=execute):
 
     for _ in range(2):  # 1. полная проверка названных целей: домен-инструменты, затем IP-инструменты их IP
         wave([(t, v) for t, v in missing(goals, calls)])
+    roots = {g for g in goals if "." in g and not g.startswith("http") and not re.fullmatch(r"[\d.]+", g)}
     subs = []
-    for n, a, r in calls:  # 2. поддомены из crt.sh → DNS каждого
-        if n == "crtsh" and isinstance(r, dict) and "error" not in r:
-            subs += [s for s in r.get("names", []) if "*" not in s and s not in goals]
-    subs = list(dict.fromkeys(subs))[:MAX_SUBDOMAINS]
+    for n, a, r in calls:  # 2. поддомены из crt.sh И VirusTotal (разные источники находят разное) → DNS каждого
+        if not (isinstance(r, dict) and "error" not in r):
+            continue
+        if n == "crtsh":
+            subs += r.get("names", [])
+        if n.startswith("vt_") and isinstance(r.get("subdomains"), list):
+            subs += r["subdomains"]
+    subs = [s for s in dict.fromkeys(subs)
+            if "*" not in s and s not in goals and any(s == g or s.endswith("." + g) for g in roots)][:MAX_SUBDOMAINS]
     wave([("dns", s) for s in subs])
     ips = []
     for n, a, r in calls:  # 3. публичные IP всех хостов области → владелец и порты (без VT, чтобы не жечь лимит)
@@ -283,6 +289,14 @@ def facts(calls):
     """Точные данные для отчёта, без участия модели."""
     lines = []
     done = {n for n, a, r in calls if not (isinstance(r, dict) and "error" in r)}
+    all_subs = []  # объединяем поддомены из crt.sh и VirusTotal — источники находят разное
+    for n, a, r in calls:
+        if isinstance(r, dict) and "error" not in r:
+            if n == "crtsh":
+                all_subs += r.get("names", [])
+            if n.startswith("vt_") and isinstance(r.get("subdomains"), list):
+                all_subs += r["subdomains"]
+    all_subs = list(dict.fromkeys(all_subs))
     plain_dns = {}  # поддомены только с A-записью группируем по IP, чтобы не плодить одинаковые строки
     for n, a, r in calls:
         if "error" in r:
@@ -297,7 +311,7 @@ def facts(calls):
             else:
                 lines.append(f"- **{v}, DNS:** " + "; ".join(f"{k}: {join(r[k], 6)}" for k in ("A", "AAAA", "MX", "NS", "DMARC") if isinstance(r.get(k), list)))
         elif n == "crtsh":
-            lines.append(f"- **{v}, имена в сертификатах ({r['total']}, {r['source']}):** {join(r['names'], 25)}")
+            lines.append(f"- **{v}, поддомены ({len(all_subs)}, crt.sh + VirusTotal):** {join(all_subs, 40)}")
         elif n == "rdap_ip":
             lines.append(f"- **{v}, сеть:** {join(r['owner'])}; {r['name']}; {r['range']}; страна: {r['country'] or 'не указана'}")
         elif n in ("domain_traffic", "sites_on_ip"):

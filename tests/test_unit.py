@@ -306,7 +306,8 @@ class T(unittest.TestCase):
         self.assertIn("a.com, регистрация:", f)  # регистратор от rdap
         self.assertNotIn("registrar: R", f)  # дубль регистратора из aliyun убран
         self.assertIn("server: nginx", f)  # уникальное из aizhan осталось
-        self.assertNotIn("поддомены", f)  # crtsh есть → vt-поддомены скрыты
+        self.assertIn("crt.sh + VirusTotal", f)  # объединённый список поддоменов
+        self.assertEqual(f.count("x.a.com"), 1)  # дубль между crt.sh и VT схлопнут
         self.assertNotIn("IP по истории DNS", f)  # past_ips не печатаем
         self.assertNotIn("36.167junk", f)  # мусорный фрагмент отсечён
         self.assertIn("real.a.com", f)  # нормальный домен остался

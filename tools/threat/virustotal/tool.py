@@ -47,7 +47,7 @@ def parse(kind, value, data):
     if kind == "domain":
         extra = {"categories": categories, "first_seen": day(a.get("first_seen_date")), "tags": a.get("tags"),
                  "past_ips": [i.removesuffix(value) for i in linked(data, "resolutions")][:10],
-                 "subdomains": linked(data, "subdomains")[:10]}
+                 "subdomains": linked(data, "subdomains")[:40]}
     elif kind == "ip":
         extra = {"network_owner": a.get("as_owner"), "asn": a.get("asn"), "country": a.get("country"), "tags": a.get("tags"),
                  "past_domains": [i.removeprefix(value) for i in linked(data, "resolutions")][:10]}

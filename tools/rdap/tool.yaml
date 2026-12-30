@@ -1,7 +1,0 @@
-name: rdap
-site: "https://rdap.org/"
-type: api
-input: "domain"
-keys: []
-ai_allowed: true
-note: ""

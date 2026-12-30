@@ -1,0 +1,7 @@
+site: https://rdap.org/
+functions:
+  - name: rdap_ip
+    input: ip
+    description: "Владелец IP-адреса и сети, хостинг. Чтобы узнать, чей сервер у сайта: сначала dns, затем rdap_ip для найденного A-адреса"
+    full_check: true
+    found_ips: 2

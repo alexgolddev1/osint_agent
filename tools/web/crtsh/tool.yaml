@@ -1,0 +1,6 @@
+site: https://crt.sh/
+functions:
+  - name: crtsh
+    input: domain
+    description: "Поддомены домена из журналов сертификатов"
+    full_check: true

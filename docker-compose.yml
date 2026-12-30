@@ -1,59 +1,83 @@
+# Всё вместе: модель, агент с инструментами и веб-интерфейс.
+name: osint-agent
 services:
-  rdap:
-    build:
-      context: .
-      dockerfile: tools/rdap/Dockerfile
-    volumes:
-      - ./cache:/app/cache
-  dns:
-    build:
-      context: .
-      dockerfile: tools/dns/Dockerfile
-    volumes:
-      - ./cache:/app/cache
-  crtsh:
-    build:
-      context: .
-      dockerfile: tools/crtsh/Dockerfile
-    volumes:
-      - ./cache:/app/cache
-  rdap_ip:
-    build:
-      context: .
-      dockerfile: tools/rdap_ip/Dockerfile
-    volumes:
-      - ./cache:/app/cache
-  shodan_internetdb:
-    build:
-      context: .
-      dockerfile: tools/shodan_internetdb/Dockerfile
-    volumes:
-      - ./cache:/app/cache
-  browser_sites:
-    build:
-      context: .
-      dockerfile: tools/browser_sites/Dockerfile
-    volumes:
-      - ./cache:/app/cache
-  open_page:
-    build:
-      context: .
-      dockerfile: tools/open_page/Dockerfile
-    volumes:
-      - ./cache:/app/cache
-  ipinfo:
-    build:
-      context: .
-      dockerfile: tools/ipinfo/Dockerfile
-    volumes:
-      - ./cache:/app/cache
+  ollama:
+    image: ollama/ollama:0.40.26
+    container_name: ollama
+    restart: unless-stopped
+    runtime: nvidia
+    ports: ["127.0.0.1:11434:11434"]
+    volumes: ["ollama_models:/root/.ollama"]
     environment:
+      NVIDIA_VISIBLE_DEVICES: all
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility
+      OLLAMA_KEEP_ALIVE: "2h"
+      OLLAMA_FLASH_ATTENTION: "1"
+      OLLAMA_KV_CACHE_TYPE: "q8_0"
+      OLLAMA_NUM_PARALLEL: "1"
+      OLLAMA_MAX_LOADED_MODELS: "1"
+      LLAMA_ARG_CACHE_RAM: "1024"  # МиБ, иначе кэш промптов растёт до 8 ГБ
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 5s
+      retries: 20
+
+  # Один раз создаёт модель из model/Modelfile, если её нет
+  model:
+    image: ollama/ollama:0.40.26
+    depends_on: {ollama: {condition: service_healthy}}
+    environment: {OLLAMA_HOST: "ollama:11434"}
+    volumes: ["./model:/model:ro"]
+    entrypoint: ["sh", "-c", "ollama show qwen3-osint-agent >/dev/null 2>&1 || ollama create qwen3-osint-agent -f /model/Modelfile"]
+
+  agent:
+    build: {context: ., dockerfile: agent/Dockerfile}
+    init: true
+    restart: unless-stopped
+    depends_on: {model: {condition: service_completed_successfully}}
+    environment:
+      OLLAMA_URL: http://ollama:11434
       IPINFO_TOKEN: ${IPINFO_TOKEN:-}
-  viewdns:
-    build:
-      context: .
-      dockerfile: tools/viewdns/Dockerfile
-    volumes:
-      - ./cache:/app/cache
-    environment:
       VIEWDNS_KEY: ${VIEWDNS_KEY:-}
+    volumes:
+      - agent_cache:/app/cache
+      - ./reports:/app/reports
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 10s
+      retries: 6
+
+  webui:
+    image: ghcr.io/open-webui/open-webui:v0.14.3-slim
+    restart: unless-stopped
+    depends_on: {agent: {condition: service_healthy}}
+    ports: ["${BIND_IP:-127.0.0.1}:3000:8080"]
+    volumes: ["webui_data:/app/backend/data"]
+    environment:
+      WEBUI_NAME: OSINT-агент
+      WEBUI_SECRET_KEY: ${WEBUI_SECRET_KEY:?Задайте WEBUI_SECRET_KEY в .env}
+      DEFAULT_LOCALE: ru-RU
+      DEFAULT_MODELS: osint-agent
+      DEFAULT_USER_ROLE: pending
+      ENABLE_OLLAMA_API: "False"
+      OPENAI_API_BASE_URL: http://agent:8000/v1
+      OPENAI_API_KEY: local
+      AIOHTTP_CLIENT_TIMEOUT: "900"
+      # Лишние фоновые запросы заняли бы единственную видеокарту
+      ENABLE_TITLE_GENERATION: "False"
+      ENABLE_TAGS_GENERATION: "False"
+      ENABLE_FOLLOW_UP_GENERATION: "False"
+      ENABLE_AUTOCOMPLETE_GENERATION: "False"
+      ENABLE_SEARCH_QUERY_GENERATION: "False"
+      ENABLE_RETRIEVAL_QUERY_GENERATION: "False"
+      RAG_EMBEDDING_ENGINE: openai
+      OFFLINE_MODE: "True"
+      ENABLE_VERSION_UPDATE_CHECK: "False"
+      ENABLE_COMMUNITY_SHARING: "False"
+
+volumes:
+  ollama_models:
+    external: true
+    name: ollama_models
+  agent_cache:
+  webui_data:

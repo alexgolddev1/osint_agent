@@ -1,7 +1,0 @@
-name: browser_sites
-site: ""
-type: browser
-input: "domain or ip"
-keys: []
-ai_allowed: true
-note: "Опрашивает через браузер myip_ms и imfirewall (IP) либо aizhan, whois_com и aliyun_whois (домен)."

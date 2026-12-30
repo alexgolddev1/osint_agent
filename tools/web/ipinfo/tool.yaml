@@ -1,0 +1,6 @@
+site: https://ipinfo.io/
+key: IPINFO_TOKEN
+functions:
+  - name: ipinfo
+    input: ip
+    description: "Страна и ASN IP-адреса"

@@ -1,43 +1,77 @@
 # OSINT-агент
 
-Локальная модель сама вызывает инструменты и пишет отчёт о домене, IP или ссылке. Как запустить, описано ниже в разделе «Агент с локальной моделью».
+Чат в браузере, похожий на ChatGPT, но с инструментами: локальная модель сама проверяет домен, IP или ссылку и пишет отчёт.
 
-| Инструмент | Ввод | Что даёт | Ключ |
+    Браузер → Open WebUI → агент → модель (Ollama) + инструменты
+
+## Запуск
+
+Нужны Docker Compose и видеокарта NVIDIA с nvidia-container-toolkit.
+
+    cp .env.example .env            # заполните BIND_IP и WEBUI_SECRET_KEY
+    docker volume create ollama_models
+    docker compose up -d --build
+
+Откройте `http://<BIND_IP>:3000`. Первый созданный аккаунт становится администратором, поэтому создайте его сразу.
+
+Из терминала:
+
+    ./osint "Проверь домен python.org и сделай отчёт"
+    ./osint
+
+## Инструменты
+
+Лежат в `tools/<тема>/<инструмент>/`. Сейчас есть тема `web`:
+
+| Функция | Ввод | Что даёт | Ключ |
 |---|---|---|---|
 | rdap | domain | регистратор, даты | - |
 | dns | domain | A, AAAA, MX, NS, TXT, DMARC | - |
 | crtsh | domain | поддомены из сертификатов | - |
 | rdap_ip | ip | владелец IP и сети | - |
 | shodan_internetdb | ip | порты и возможные уязвимости, некоммерческое использование | - |
-| browser_sites | domain или ip | aizhan, whois_com, aliyun_whois, myip_ms, imfirewall через Chromium | - |
+| web_domain | domain | aizhan, whois_com, aliyun_whois через Chromium | - |
+| web_ip | ip | myip_ms, imfirewall через Chromium | - |
 | open_page | url | редиректы, заголовок и текст страницы | - |
 | ipinfo | ip | страна и ASN | IPINFO_TOKEN |
-| viewdns | command value | история IP | VIEWDNS_KEY |
+| ip_history | domain | прошлые IP | VIEWDNS_KEY |
 
-Инструменты с ключом включаются, когда ключ задан в `.env` (образец в `.env.example`). Любой инструмент можно запустить отдельно:
+### Как добавить инструмент
 
-    docker compose run --rm --build rdap example.com
+1. Создайте папку, например `tools/social/github_user/`. Новая тема это просто новая папка.
+2. `tool.py` получает цель аргументом и печатает JSON. При ошибке: `sys.exit("текст")`.
 
-## Агент с локальной моделью
+       import sys
+       from common import client as c
+       c.out(c.get("https://api.github.com/users/" + sys.argv[1]))
 
-Вы пишете один запрос. Модель сама вызывает инструменты, смотрит результаты, идёт дальше по находкам и пишет выводы.
+3. `tool.yaml` описывает его для модели:
 
-    ./osint "Проверь домен python.org и сделай отчёт"
-    ./osint "Кто регистратор example.com?"
-    ./osint
+       site: https://api.github.com/
+       # key: MY_KEY           инструмент включится, когда ключ задан; добавьте его и в docker-compose.yml
+       functions:
+         - name: github_user
+           input: text         # domain, ip, url или text
+           description: "Профиль пользователя GitHub по логину"
+           # full_check: true  запускать при полной проверке такой цели
+           # found_ips: 2      для input: ip, проверять столько IP, найденных в DNS
 
-Последняя команда открывает диалог. Отчёты сохраняются в `reports/`.
+4. `docker compose up -d --build agent`
 
-- Разделы «Кратко» и «Выводы» пишет модель, в них возможны ошибки. Разделы «Сигналы», «Данные» и «Что не удалось проверить» формирует код из ответов инструментов.
+Модель небольшая: чем короче и точнее описания и чем меньше похожих инструментов, тем лучше она выбирает.
+
+## Важно знать
+
+- Разделы «Кратко» и «Выводы» пишет модель, в них возможны ошибки. «Сигналы», «Данные» и «Что не удалось проверить» формирует код из ответов инструментов.
 - Домены и IP в тексте модели сверяются с данными. Незнакомые значения помечаются.
-- Модели доступны только инструменты с `ai_allowed: true` и цели из запроса, их поддомены и найденные IP. Сканирование портов ей недоступно.
-- `open_page` открывает ссылку из запроса напрямую: владелец сайта увидит IP вашего сервера. Внутренние адреса закрыты.
-- Капча и защита от ботов не обходятся. Такой сайт попадает в раздел «Что не удалось проверить». `myip_ms` включает проверку после нескольких запросов.
+- Модели доступны только цели из запроса, их поддомены и найденные IP. Сканирования портов нет.
+- `open_page` открывает ссылку напрямую: владелец сайта увидит IP вашего сервера. Внутренние адреса закрыты.
+- Капча и защита от ботов не обходятся. `myip_ms` включает проверку после нескольких запросов.
+- Ответы источников кэшируются на сутки (`CACHE_TTL`). Запросы выполняются по одному.
+- Отчёты сохраняются в `reports/`.
+- После правки `model/Modelfile` пересоздайте модель: `docker compose exec ollama ollama rm qwen3-osint-agent`, затем `docker compose up -d`.
 
-Нужны сеть Docker `skill-factory` с контейнером `ollama` и модель `qwen3-osint-agent`. Другой сервер и модель задаются через `OLLAMA_URL` и `OLLAMA_MODEL`. Ответы источников кэшируются на сутки (`CACHE_TTL`).
+## Проверки
 
-Проверки:
-
-    docker compose -f docker-compose.agent.yml build agent
-    docker compose -f docker-compose.agent.yml run --rm --entrypoint python agent -m unittest tests.test_unit
-    docker compose -f docker-compose.agent.yml run --rm --entrypoint python agent -m tests.eval_agent
+    docker compose exec agent python -m unittest tests.test_unit
+    docker compose exec agent python -m tests.eval_agent

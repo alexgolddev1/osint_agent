@@ -1,0 +1,6 @@
+site: https://dns.google/
+functions:
+  - name: dns
+    input: domain
+    description: "DNS-записи домена: A, AAAA, MX (почта), NS, TXT, SPF, DMARC"
+    full_check: true

@@ -1,7 +1,0 @@
-name: shodan_internetdb
-site: "https://internetdb.shodan.io/"
-type: api
-input: "ip"
-keys: []
-ai_allowed: true
-note: "Только некоммерческое использование."

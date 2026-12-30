@@ -2,8 +2,9 @@
 import json, os, re, sys, time, urllib.parse, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from agent.registry import TOOLS, enabled, schemas
 from common import client as c
-from common.runner import ROOT, run
+from common.runner import run
 
 URL = os.getenv("OLLAMA_URL", "http://127.0.0.1:11434")
 MODEL = os.getenv("OLLAMA_MODEL", "qwen3-osint-agent")
@@ -13,32 +14,9 @@ MAX_RESULT = 3000  # символов на один ответ инструме�
 LOOP_RESULT = 1400  # короче, пока модель выбирает инструменты: контекст 8192 токена
 REPORTS = Path(os.getenv("REPORTS_DIR", "reports"))
 
-# имя для модели: (описание, тип аргумента, папка инструмента, аргументы перед целью, ключ)
-TOOLS = {
-    "rdap": ("Регистрация домена: регистратор, дата создания, дата истечения (когда истекает домен). Не показывает, где размещён сайт и чей сервер", "domain", "rdap", [], None),
-    "dns": ("DNS-записи домена: A, AAAA, MX (почта), NS, TXT, SPF, DMARC", "domain", "dns", [], None),
-    "crtsh": ("Поддомены домена из журналов сертификатов", "domain", "crtsh", [], None),
-    "rdap_ip": ("Владелец IP-адреса и сети, хостинг. Чтобы узнать, чей сервер у сайта: сначала dns, затем rdap_ip для найденного A-адреса", "ip", "rdap_ip", [], None),
-    "shodan_internetdb": ("Открытые порты и возможные уязвимости IP из базы Shodan. Пассивно, без сканирования", "ip", "shodan_internetdb", [], None),
-    "web_domain": ("Посещаемость, рейтинг, обратные ссылки и организация домена с сайтов через браузер. Для регистратора и дат используй rdap", "domain", "browser_sites", [], None),
-    "web_ip": ("Сайты об IP через браузер: какие сайты на этом IP сейчас и раньше, город, владелец", "ip", "browser_sites", [], None),
-    "open_page": ("Открыть ссылку: редиректы, заголовок и текст страницы. Для вопросов о содержимом страницы", "url", "open_page", [], None),
-    "ipinfo": ("Страна и ASN IP-адреса", "ip", "ipinfo", [], "IPINFO_TOKEN"),
-    "ip_history": ("Прошлые IP-адреса домена", "domain", "viewdns", ["iphistory"], "VIEWDNS_KEY"),
-}
-
-def manifest(folder):
-    text = (ROOT / "tools" / folder / "tool.yaml").read_text(encoding="utf-8")
-    return dict(re.findall(r'^(\w+): "?(.*?)"?$', text, re.M))
-
-def enabled():
-    return {n: t for n, t in TOOLS.items()
-            if manifest(t[2]).get("ai_allowed") == "true" and (not t[4] or os.getenv(t[4]))}
-
-def schemas():
-    return [{"type": "function", "function": {"name": n, "description": t[0], "parameters": {
-        "type": "object", "properties": {t[1]: {"type": "string"}}, "required": [t[1]]}}}
-        for n, t in enabled().items()]
+class Allowed(set):
+    """Разрешённые цели и текст запросов пользователя (для инструментов с input: text)."""
+    text = ""
 
 def targets(text):
     """Домены и IP, которые написал сам пользователь."""
@@ -57,17 +35,20 @@ def execute(name, args, allowed):
     """Цель: из запроса пользователя, её поддомен или IP из DNS: так чужой текст не управляет агентом."""
     if name not in enabled():
         return {"error": f"Нет инструмента {name}"}
-    _, kind, folder, prefix, _ = TOOLS[name]
+    tool = TOOLS[name]
+    kind = tool["input"]
     try:
-        value = {"domain": c.domain, "ip": c.ip, "url": c.link}[kind](str(args.get(kind, "")))
+        value = {"domain": c.domain, "ip": c.ip, "url": c.link, "text": str.strip}[kind](str(args.get(kind, "")))
     except SystemExit as e:
         return {"error": str(e)}
     related = any(value.endswith("." + a) or (name == "rdap" and a.endswith("." + value)) for a in allowed)
+    if kind == "text":
+        related = bool(value) and value.lower() in getattr(allowed, "text", "")
     if kind == "url":
         related = urllib.parse.urlsplit(value).hostname in allowed
-    if value not in allowed and not (kind in ("domain", "url") and related):
+    if value not in allowed and not (kind in ("domain", "url", "text") and related):
         return {"error": f"Цель {value} не указана пользователем. Запрос отклонён"}
-    result = run(folder, *prefix, value)
+    result = run(tool["folder"], *tool["args"], value)
     if name == "dns":
         for k in ("A", "AAAA"):
             if isinstance(result.get(k), list):
@@ -96,27 +77,24 @@ def is_broad(question, chat=chat):
         return False
 
 def missing(goals, calls):
-    """Что ещё не проверено при полном исследовании: сами цели и первые два IP каждого домена."""
+    """Что ещё не проверено при полном исследовании: цели и первые IP каждого домена, по настройкам tool.yaml."""
     done = {(n, v) for n, a, _ in calls for v in a.values()}
-    need = []
-    for g in goals:
-        if g.startswith("http"):
-            need += [("open_page", g)]
-        elif re.fullmatch(r"[\d.]+|[0-9a-f:]*:[0-9a-f:]*", g):
-            need += [("rdap_ip", g), ("shodan_internetdb", g), ("web_ip", g)]
-        else:
-            need += [("rdap", g), ("dns", g), ("crtsh", g), ("web_domain", g)]
+    tools, need = enabled(), []
+    for g in sorted(goals):
+        kind = "url" if g.startswith("http") else "ip" if re.fullmatch(r"[\d.]+|[0-9a-f:]*:[0-9a-f:]*", g) else "domain"
+        need += [(n, g) for n, t in tools.items() if t["full_check"] and t["input"] == kind]
     for n, a, r in calls:
         if n == "dns" and a.get("domain") in goals and isinstance(r.get("A"), list):
-            need += [(t, i) for i in r["A"][:2] for t in ("rdap_ip", "shodan_internetdb")]
-            need += [("web_ip", i) for i in r["A"][:1]]
+            need += [(t, i) for t, s in tools.items() for i in r["A"][:s["found_ips"]]]
     return [x for x in dict.fromkeys(need) if x not in done]
 
 def investigate(question, history=(), log=None, chat=chat, execute=execute, broad=None):
     """Модель вызывает инструменты, пока не соберёт данные. Возвращает её последний текст и вызовы."""
     messages = [*history, {"role": "user", "content": question}]
     goals = targets(question)
-    allowed = targets(" ".join(m["content"] for m in messages if m["role"] == "user"))
+    said = " ".join(m["content"] for m in messages if m["role"] == "user")
+    allowed = Allowed(targets(said))
+    allowed.text = said.lower()
     if broad is None:
         broad = bool(goals) and is_broad(question)
     calls, text, nudged = [], "", False
@@ -151,10 +129,10 @@ def investigate(question, history=(), log=None, chat=chat, execute=execute, broa
         if len(calls) >= MAX_CALLS:
             break
     for _ in range(2):  # чего модель не вызвала, код проверяет сам; второй круг для IP из DNS
-        todo = [x for x in missing(goals, calls) if x[0] in enabled()][:MAX_CALLS - len(calls)] if broad else []
+        todo = [x for x in missing(goals, calls)][:MAX_CALLS - len(calls)] if broad else []
         if log and todo:
             log("→ код дополняет: " + ", ".join(f"{t} {v}" for t, v in todo))
-        todo = [(t, {TOOLS[t][1]: v}) for t, v in todo]
+        todo = [(t, {TOOLS[t]["input"]: v}) for t, v in todo]
         with ThreadPoolExecutor(4) as ex:
             calls += [(n, a, r) for (n, a), r in zip(todo, ex.map(lambda x: execute(x[0], x[1], allowed), todo))]
     return text, calls, broad

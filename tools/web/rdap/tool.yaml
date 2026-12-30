@@ -1,0 +1,6 @@
+site: https://rdap.org/
+functions:
+  - name: rdap
+    input: domain
+    description: "Регистрация домена: регистратор, дата создания, дата истечения (когда истекает домен). Не показывает, где размещён сайт и чей сервер"
+    full_check: true

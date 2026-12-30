@@ -1,7 +1,0 @@
-name: dns
-site: "https://dns.google/"
-type: api
-input: "domain"
-keys: []
-ai_allowed: true
-note: "Записи A, AAAA, MX, NS, TXT и DMARC через DNS-over-HTTPS."

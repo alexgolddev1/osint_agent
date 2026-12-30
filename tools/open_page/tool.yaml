@@ -1,7 +1,0 @@
-name: open_page
-site: ""
-type: browser
-input: "url"
-keys: []
-ai_allowed: true
-note: "Открывает ссылку в браузере: редиректы, заголовок, текст. Обращается к сайту напрямую."

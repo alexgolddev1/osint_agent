@@ -1,0 +1,7 @@
+site: https://viewdns.info/
+key: VIEWDNS_KEY
+functions:
+  - name: ip_history
+    input: domain
+    args: [iphistory]
+    description: "Прошлые IP-адреса домена"

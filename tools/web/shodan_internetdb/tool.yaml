@@ -1,0 +1,8 @@
+site: https://internetdb.shodan.io/
+note: Только некоммерческое использование.
+functions:
+  - name: shodan_internetdb
+    input: ip
+    description: "Открытые порты и возможные уязвимости IP из базы Shodan. Пассивно, без сканирования"
+    full_check: true
+    found_ips: 2

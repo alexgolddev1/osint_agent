@@ -1,0 +1,11 @@
+note: Сайты aizhan, whois_com, aliyun_whois, myip_ms, imfirewall через Chromium. Условия сайтов проверьте сами, частые запросы не делайте.
+functions:
+  - name: web_domain
+    input: domain
+    description: "Посещаемость, рейтинг, обратные ссылки и организация домена с сайтов через браузер. Для регистратора и дат используй rdap"
+    full_check: true
+  - name: web_ip
+    input: ip
+    description: "Какие сайты работают на этом IP сейчас и раньше, город. Для владельца IP используй rdap_ip"
+    full_check: true
+    found_ips: 1

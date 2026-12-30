@@ -1,9 +1,10 @@
 """Проверки без сети и модели: python -m unittest tests.test_unit"""
-import tempfile, unittest, unittest.mock
+import json, tempfile, threading, unittest, unittest.mock, urllib.error, urllib.request
 from pathlib import Path
-from agent import agent
+from agent import agent, registry, server
 from common import browser, client as c
 from common.compact import compact
+from common.runner import ROOT
 
 def call(name, **args):
     return {"role": "assistant", "content": "", "tool_calls": [{"function": {"name": name, "arguments": args}}]}
@@ -126,15 +127,61 @@ class T(unittest.TestCase):
         self.assertEqual({c_[0] for c_ in calls}, {"rdap", "dns", "crtsh", "web_domain", "rdap_ip", "shodan_internetdb", "web_ip"})
         self.assertEqual(agent.missing({"a.com"}, calls), [])
 
-    def test_every_tool_is_used(self):
-        folders = {p.name for p in (agent.ROOT / "tools").iterdir() if p.is_dir()}
-        self.assertEqual(folders, {t[2] for t in agent.TOOLS.values()})
-
     def test_ip_link(self):
         allowed = agent.targets("Проверь http://45.33.32.156/")
         with unittest.mock.patch.object(agent, "run", return_value={}):
             self.assertEqual(agent.execute("open_page", {"url": "http://45.33.32.156/"}, allowed), {})
         self.assertIn("внутренней сети", browser.redirects("http://127.0.0.1/")[1])
+
+    def test_every_tool_is_used(self):
+        folders = {f"{p.parent.name}/{p.name}" for p in (ROOT / "tools").glob("*/*") if (p / "tool.py").exists()}
+        self.assertEqual(folders, {t["folder"] for t in registry.TOOLS.values()})
+
+    def test_new_topic(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "social" / "github_user"
+            p.mkdir(parents=True)
+            (p / "tool.yaml").write_text("functions:\n  - {name: github_user, input: text, description: x}\n", encoding="utf-8")
+            tools = registry.load(Path(d))
+        self.assertEqual((tools["github_user"]["topic"], tools["github_user"]["folder"]), ("social", "social/github_user"))
+        allowed = agent.Allowed()
+        allowed.text = "найди пользователя octocat"
+        with unittest.mock.patch.dict(registry.TOOLS, tools), unittest.mock.patch.object(agent, "run", return_value={}) as run:
+            self.assertEqual(agent.execute("github_user", {"text": "Octocat"}, allowed), {})
+            self.assertEqual(run.call_args[0], ("social/github_user", "Octocat"))
+            self.assertIn("error", agent.execute("github_user", {"text": "someone"}, allowed))
+
+    def request(self, body, ask):
+        s = server.serve(0)
+        threading.Thread(target=s.serve_forever, daemon=True).start()
+        try:
+            with unittest.mock.patch.object(agent, "ask", ask):
+                r = urllib.request.Request(f"http://127.0.0.1:{s.server_port}/v1/chat/completions", json.dumps(body).encode())
+                return urllib.request.urlopen(r, timeout=10).read().decode()
+        finally:
+            s.shutdown()
+            s.server_close()
+
+    def test_api(self):
+        def ask(q, history, log):
+            log("→ dns a.com")
+            return f"отчёт {q} {len(history)}", [1], "reports/x.md"
+        messages = [{"role": "system", "content": "s"}, {"role": "user", "content": "раз"}, {"role": "assistant", "content": "два"},
+                    {"role": "user", "content": [{"type": "text", "text": "a.com"}]}]
+        out = self.request({"messages": messages, "stream": True}, ask)
+        self.assertIn("→ dns a.com", out)
+        self.assertIn("отчёт a.com 2", out)
+        self.assertTrue(out.endswith("data: [DONE]\n\n"))
+        self.assertIn("отчёт a.com", json.loads(self.request({"messages": messages}, ask))["choices"][0]["message"]["content"])
+        with self.assertRaises(urllib.error.HTTPError):
+            self.request({"messages": []}, ask)
+
+    def test_api_error_releases_queue(self):
+        def ask(*a):
+            raise RuntimeError("сбой")
+        out = self.request({"messages": [{"role": "user", "content": "x"}], "stream": True}, ask)
+        self.assertIn("Ошибка агента", out)
+        self.assertFalse(server.BUSY.locked())
 
 if __name__ == "__main__":
     unittest.main()

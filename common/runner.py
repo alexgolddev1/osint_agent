@@ -14,10 +14,10 @@ def run(tool, *args, timeout=60):
         return {"error": f"{tool}: превышено время ожидания"}
     if p.returncode:
         error = (p.stderr.strip().splitlines() or ["неизвестная ошибка"])[-1][:300]
-        if tool.startswith("rdap") and "HTTPError 404" in error:
+        if tool.split("/")[-1].startswith("rdap") and "HTTPError 404" in error:
             error = "запись не найдена в RDAP (HTTP 404)"
         return {"error": error}
     try:
-        return compact(tool, json.loads(p.stdout))
+        return compact(tool.split("/")[-1], json.loads(p.stdout))
     except ValueError:
         return {"error": f"{tool}: ответ не JSON"}

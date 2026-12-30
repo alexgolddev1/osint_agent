@@ -335,12 +335,24 @@ class T(unittest.TestCase):
         self.assertIn(("dns", "y.a.com", None), seen)
         self.assertNotIn("*.a.com", [v for _, v, _ in seen])  # wildcard пропущен
         self.assertIn(("rdap_ip", "5.6.7.8", None), seen)  # IP поддомена проверен
-        self.assertIn(("nmap", "a.com", "ports"), seen)  # активный скан хостов области
-        self.assertIn(("nmap", "a.com", "vulns"), seen)  # уязвимости на основном
+        self.assertIn(("nmap", "1.2.3.4", "ports"), seen)  # скан по уникальным IP, не по хостам
+        self.assertIn(("nmap", "5.6.7.8", "ports"), seen)
+        self.assertIn(("nmap", "1.2.3.4", "vulns"), seen)  # уязвимости на основном IP
+        self.assertEqual(len([s for s in seen if s[0] == "nmap" and s[2] == "ports"]), 2)  # один скан на IP, без дублей
         seen.clear()
         agent.recon({"a.com"}, [("crtsh", {"domain": "a.com"}, {"names": ["x.a.com"], "total": 1, "source": "crt.sh"})],
                     agent.Allowed({"a.com"}), active=False, execute=fake)
         self.assertFalse([s for s in seen if s[0] == "nmap"])  # без намерения сканировать nmap не запускается
+
+    def test_facts_groups_subdomains(self):
+        calls = [
+            ("dns", {"domain": "a.com"}, {"A": ["1.2.3.4"], "MX": ["0 m."], "NS": ["ns.a.com"]}),
+            ("dns", {"domain": "x.a.com"}, {"A": ["9.9.9.9"]}),
+            ("dns", {"domain": "y.a.com"}, {"A": ["9.9.9.9"]}),
+        ]
+        f = agent.facts(calls)
+        self.assertIn("a.com, DNS:", f)  # основной домен — подробно
+        self.assertIn("Поддомены (2) → 9.9.9.9:", f)  # одинаковые пивоты схлопнуты в одну строку
 
     def test_nmap_modes_consistent(self):
         import yaml

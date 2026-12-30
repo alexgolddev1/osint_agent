@@ -154,13 +154,12 @@ def recon(goals, calls, allowed, active, log=None, execute=execute):
                     except ValueError:
                         pass
     wave([(t, i) for i in ips[:MAX_IPS] for t in ("rdap_ip", "shodan_internetdb")])
-    if active and "nmap" in enabled_now:  # 4. активный nmap по хостам области
-        hosts = [g for g in sorted(goals) if "." in g and not g.startswith("http")] + subs
-        hosts = [h for h in dict.fromkeys(hosts) if ("nmap", h) not in done][:MAX_NMAP]
-        wave([("nmap", h) for h in hosts], workers=2, mode="ports")
-        if hosts and len(calls) < MAX_CALLS:  # уязвимости — на основном хосте
-            calls.append(("nmap", {"host": hosts[0], "mode": "vulns"},
-                          execute("nmap", {"host": hosts[0], "mode": "vulns"}, allowed)))
+    if active and "nmap" in enabled_now:  # 4. активный nmap по уникальным публичным IP (порты зависят от IP, не от хоста)
+        scan_ips = [i for i in ips[:MAX_IPS] if ("nmap", i) not in done][:MAX_NMAP]
+        wave([("nmap", i) for i in scan_ips], workers=2, mode="ports")
+        if scan_ips and len(calls) < MAX_CALLS:  # уязвимости — на основном IP
+            calls.append(("nmap", {"host": scan_ips[0], "mode": "vulns"},
+                          execute("nmap", {"host": scan_ips[0], "mode": "vulns"}, allowed)))
 
 
 def investigate(question, history=(), log=None, chat=chat, execute=execute, broad=None):
@@ -276,12 +275,13 @@ def signals(calls):
             extra = [p for p in r.get("ports") or [] if p not in (25, 53, 80, 443, 465, 587, 993, 995)]
             if extra:
                 found.append(f"{v}: открыты порты {join(extra)}")
-    return found
+    return list(dict.fromkeys(found))  # без повторов
 
 def facts(calls):
     """Точные данные для отчёта, без участия модели."""
     lines = []
     done = {n for n, a, r in calls if not (isinstance(r, dict) and "error" in r)}
+    plain_dns = {}  # поддомены только с A-записью группируем по IP, чтобы не плодить одинаковые строки
     for n, a, r in calls:
         if "error" in r:
             continue
@@ -289,7 +289,11 @@ def facts(calls):
         if n == "rdap":
             lines.append(f"- **{(r.get('domain') or v).lower()}, регистрация:** {join(r['registrar'])}; создан {(r['registered'] or '?')[:10]}, истекает {(r['expires'] or '?')[:10]}")
         elif n == "dns":
-            lines.append(f"- **{v}, DNS:** " + "; ".join(f"{k}: {join(r[k], 6)}" for k in ("A", "AAAA", "MX", "NS", "DMARC") if isinstance(r.get(k), list)))
+            present = [k for k in ("A", "AAAA", "MX", "NS", "DMARC", "TXT") if isinstance(r.get(k), list) and r.get(k)]
+            if present and set(present) <= {"A", "AAAA"}:  # только адрес — это пивот-поддомен
+                plain_dns.setdefault(tuple(r.get("A") or []) + tuple(r.get("AAAA") or []), []).append(v)
+            else:
+                lines.append(f"- **{v}, DNS:** " + "; ".join(f"{k}: {join(r[k], 6)}" for k in ("A", "AAAA", "MX", "NS", "DMARC") if isinstance(r.get(k), list)))
         elif n == "crtsh":
             lines.append(f"- **{v}, имена в сертификатах ({r['total']}, {r['source']}):** {join(r['names'], 25)}")
         elif n == "rdap_ip":
@@ -343,6 +347,8 @@ def facts(calls):
                     lines.append(f"  - {fd['id']}: {fd['output'][:200]}")
         else:
             lines.append(f"- **{v}, {n}:** {clip(r, 600)}")
+    for ips_t, hosts in plain_dns.items():
+        lines.append(f"- **Поддомены ({len(hosts)}) → {', '.join(ips_t) or 'без A'}:** {join(hosts, 20)}")
     return "\n".join(lines) or "Данных нет."
 
 def unknown(text, source):

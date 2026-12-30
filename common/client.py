@@ -27,6 +27,14 @@ def file_hash(v):
         sys.exit("Нужен хеш MD5, SHA-1 или SHA-256")
     return v
 
+def host(v):
+    """Домен или IP — для инструментов, работающих с обоими."""
+    v = v.strip()
+    try:
+        return ip(v)
+    except SystemExit:
+        return domain(v)
+
 def key(name):
     v = os.getenv(name)
     if not v:

@@ -35,6 +35,7 @@ services:
     init: true
     restart: unless-stopped
     depends_on: {model: {condition: service_completed_successfully}}
+    cap_add: [NET_RAW, NET_ADMIN]  # nmap: SYN-сканирование и определение ОС
     environment:
       OLLAMA_URL: http://ollama:11434
       IPINFO_TOKEN: ${IPINFO_TOKEN:-}

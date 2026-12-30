@@ -243,5 +243,41 @@ class T(unittest.TestCase):
         self.assertIn("не доказано", agent.write_report("a.com", calls, False, chat=lambda *a, **k: {"content": "Он безопасен"}))
         self.assertEqual(agent.unproven("Файл не безопасен", calls), [])
 
+    def nmap(self):
+        spec = importlib.util.spec_from_file_location("nm", ROOT / "tools/scan/nmap/tool.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    def test_nmap_parse_and_render(self):
+        xml = ('<nmaprun><host><status state="up"/><address addr="45.33.32.156" addrtype="ipv4"/><ports>'
+               '<port protocol="tcp" portid="22"><state state="open"/><service name="ssh" product="OpenSSH" version="6.6.1p1"/></port>'
+               '<port protocol="tcp" portid="23"><state state="open"/><service name="telnet"/></port>'
+               '<port protocol="tcp" portid="80"><state state="open"/><service name="http" product="Apache httpd"/>'
+               '<script id="http-vuln-x" output="VULNERABLE: something bad"/></port>'
+               '<port protocol="tcp" portid="81"><state state="closed"/></port>'
+               '</ports><os><osmatch name="Linux 3.X" accuracy="95"/></os></host></nmaprun>')
+        r = self.nmap().parse("45.33.32.156", xml)
+        self.assertEqual([p["port"] for p in r["ports"]], ["22/tcp", "23/tcp", "80/tcp"])  # closed отброшен
+        self.assertEqual(r["vulns"], ["80/tcp http-vuln-x"])
+        self.assertTrue(next(p for p in r["ports"] if p["port"] == "23/tcp")["risky"])
+        calls = [("nmap_vulns", {"host": "45.33.32.156"}, r)]
+        s = " ".join(agent.signals(calls))
+        self.assertIn("опасные службы", s)
+        self.assertIn("уязвимости", s)
+        f = agent.facts(calls)
+        self.assertIn("OpenSSH 6.6.1p1", f)
+        self.assertIn("Linux 3.X (95%)", f)
+        self.assertIn("VULNERABLE", f)
+        self.assertEqual(self.nmap().parse("x", "<nmaprun></nmaprun>")["ports"], [])  # хост не отвечает
+
+    def test_nmap_guard_and_not_auto(self):
+        with unittest.mock.patch.object(agent, "run", return_value={}) as run:
+            allowed = agent.Allowed(agent.targets("просканируй scanme.nmap.org"))
+            self.assertEqual(agent.execute("nmap_ports", {"host": "scanme.nmap.org"}, allowed), {})
+            self.assertEqual(run.call_args.kwargs["timeout"], 300)
+            self.assertIn("error", agent.execute("nmap_ports", {"host": "8.8.8.8"}, allowed))
+        self.assertFalse([x for x in agent.missing({"a.com"}, []) if x[0].startswith("nmap_")])  # активное сканирование не авто
+
 if __name__ == "__main__":
     unittest.main()

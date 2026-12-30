@@ -38,7 +38,7 @@ def execute(name, args, allowed):
     tool = TOOLS[name]
     kind = tool["input"]
     try:
-        value = {"domain": c.domain, "ip": c.ip, "url": c.link, "hash": c.file_hash, "text": str.strip}[kind](str(args.get(kind, "")))
+        value = {"domain": c.domain, "ip": c.ip, "url": c.link, "hash": c.file_hash, "text": str.strip, "host": c.host}[kind](str(args.get(kind, "")))
     except SystemExit as e:
         return {"error": str(e)}
     related = any(value.endswith("." + a) or (name == "rdap" and a.endswith("." + value)) for a in allowed)
@@ -46,11 +46,11 @@ def execute(name, args, allowed):
         related = bool(value) and value.lower() in getattr(allowed, "text", "")
     if kind == "url":
         related = urllib.parse.urlsplit(value).hostname in allowed
-    if value not in allowed and not (kind in ("domain", "url", "text") and related):
+    if value not in allowed and not (kind in ("domain", "url", "text", "host") and related):
         return {"error": f"Цель {value} не указана пользователем. Запрос отклонён"}
     if tool["query_needs"] and urllib.parse.urlsplit(value).query and not any(w in getattr(allowed, "text", "") for w in tool["query_needs"]):
         return {"error": f"ссылка с параметрами не отправлена, в ней могут быть личные данные. Чтобы отправить, назовите в запросе {tool['query_needs'][0]}"}
-    result = run(tool["folder"], *tool["args"], value)
+    result = run(tool["folder"], *tool["args"], value, timeout=tool["timeout"])
     if name == "dns":
         for k in ("A", "AAAA"):
             if isinstance(result.get(k), list):
@@ -190,6 +190,12 @@ def signals(calls):
                 found.append(f"{v}: вредоносным считают {r['malicious']} из сервисов VirusTotal, возможно ложное срабатывание")
             if r.get("targeted_brand"):
                 found.append(f"{v}: возможна маскировка под бренд {join(list(r['targeted_brand'].values()))}")
+        if n.startswith("nmap_"):
+            risky = [p["port"] for p in r.get("ports", []) if p.get("risky")]
+            if risky:
+                found.append(f"{v}: открыты потенциально опасные службы: {join(risky)}")
+            if r.get("vulns"):
+                found.append(f"{v}: nmap отметил уязвимости: {join(r['vulns'], 8)}")
         if n == "open_page":
             first, last = (urllib.parse.urlsplit(u).hostname for u in (v, r["final_url"]))
             if first.removeprefix("www.") != last.removeprefix("www."):
@@ -238,6 +244,15 @@ def facts(calls):
             lines.append(f"- **Внешние домены на странице:** {join(r['external_domains'], 25)}")
         elif n == "shodan_internetdb":
             lines.append(f"- **{v}, Shodan:** порты {join(r['ports'], 20)}; хосты: {join(r['hostnames'], 8)}; возможные уязвимости: {join(r['vulns'], 10) if r['vulns'] else 'не указаны'}")
+        elif n.startswith("nmap_"):
+            title = "уязвимости" if n == "nmap_vulns" else "порты"
+            shown = [f"{p['port']} {p.get('service', '')} {p.get('version', '')}".strip() for p in r.get("ports", [])]
+            lines.append(f"- **{v}, nmap ({title}):** {r.get('state', '')}; " + (", ".join(shown) or "открытых портов не найдено"))
+            if r.get("os"):
+                lines.append(f"  - ОС: {join([o['name'] + ' (' + o['accuracy'] + '%)' for o in r['os']])}")
+            for p in r.get("ports", []):
+                for finding in p.get("findings", []):
+                    lines.append(f"  - {p['port']}: {finding}")
         else:
             lines.append(f"- **{v}, {n}:** {clip(r, 600)}")
     return "\n".join(lines) or "Данных нет."

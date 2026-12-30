@@ -316,6 +316,32 @@ class T(unittest.TestCase):
     def vt_blank(self):
         return {"malicious": 0, "suspicious": 0, "harmless": 1, "undetected": 1, "checked": "2026-12-01"}
 
+    def test_recon_autonomy(self):
+        self.assertTrue(agent.wants_active("просканируй порты a.com"))
+        self.assertTrue(agent.wants_active("проверь a.com на уязвимости"))
+        self.assertFalse(agent.wants_active("сделай отчёт по a.com"))
+        goals = {"a.com"}
+        calls = [
+            ("crtsh", {"domain": "a.com"}, {"names": ["a.com", "x.a.com", "y.a.com", "*.a.com"], "total": 4, "source": "crt.sh"}),
+            ("dns", {"domain": "a.com"}, {"A": ["1.2.3.4"]}),
+        ]
+        seen = []
+        def fake(name, args, allowed):
+            v = next(iter(args.values()))
+            seen.append((name, v, args.get("mode")))
+            return {"A": ["5.6.7.8"]} if name == "dns" else {"ok": 1}
+        agent.recon(goals, calls, agent.Allowed(goals), active=True, execute=fake)
+        self.assertIn(("dns", "x.a.com", None), seen)  # пивот на поддомены
+        self.assertIn(("dns", "y.a.com", None), seen)
+        self.assertNotIn("*.a.com", [v for _, v, _ in seen])  # wildcard пропущен
+        self.assertIn(("rdap_ip", "5.6.7.8", None), seen)  # IP поддомена проверен
+        self.assertIn(("nmap", "a.com", "ports"), seen)  # активный скан хостов области
+        self.assertIn(("nmap", "a.com", "vulns"), seen)  # уязвимости на основном
+        seen.clear()
+        agent.recon({"a.com"}, [("crtsh", {"domain": "a.com"}, {"names": ["x.a.com"], "total": 1, "source": "crt.sh"})],
+                    agent.Allowed({"a.com"}), active=False, execute=fake)
+        self.assertFalse([s for s in seen if s[0] == "nmap"])  # без намерения сканировать nmap не запускается
+
     def test_nmap_modes_consistent(self):
         import yaml
         spec = yaml.safe_load((ROOT / "tools/scan/nmap/tool.yaml").read_text(encoding="utf-8"))

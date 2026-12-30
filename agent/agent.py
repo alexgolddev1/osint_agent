@@ -8,10 +8,15 @@ from common.runner import run
 
 URL = os.getenv("OLLAMA_URL", "http://127.0.0.1:11434")
 MODEL = os.getenv("OLLAMA_MODEL", "qwen3-osint-agent")
-MAX_STEPS = 8
-MAX_CALLS = 14
+MAX_STEPS = 10
+MAX_CALLS = 60  # потолок на всю автономную разведку
 MAX_RESULT = 3000  # символов на один ответ инструмента
 LOOP_RESULT = 900  # короче, пока модель выбирает инструменты: контекст 8192 токена
+MAX_SUBDOMAINS = 12  # сколько поддоменов из crt.sh раскапывать
+MAX_IPS = 10  # сколько публичных IP области проверять
+MAX_NMAP = 6  # сколько хостов активно сканировать
+# при этих словах в запросе разведка включает активный nmap; иначе остаётся пассивной
+ACTIVE_WORDS = ("скан", "просканир", "уязвим", "аудит", "audit", "nmap", "порт", "port", "cve", "пентест", "pentest", "vuln", "exploit")
 REPORTS = Path(os.getenv("REPORTS_DIR", "reports"))
 
 class Allowed(set):
@@ -99,6 +104,65 @@ def missing(goals, calls):
             need += [(t, i) for t, s in tools.items() for i in r["A"][:s["found_ips"]]]
     return [x for x in dict.fromkeys(need) if x not in done]
 
+def wants_active(question):
+    """Активный nmap включаем, только когда в запросе есть намерение сканировать/искать уязвимости."""
+    q = question.lower()
+    return any(w in q for w in ACTIVE_WORDS)
+
+def recon(goals, calls, allowed, active, log=None, execute=execute):
+    """Автономная разведка в рамках области: названные домены, их поддомены и публичные IP этих хостов.
+    За пределы области (чужие домены из ответов инструментов) не выходит — защита от подставных данных."""
+    enabled_now = enabled()
+    done = {(n, next(iter(a.values()), "")) for n, a, _ in calls}
+
+    def wave(batch, workers=4, mode=None):
+        batch = [(n, v) for n, v in dict.fromkeys(batch) if v and (n, v) not in done and n in enabled_now]
+        batch = batch[:max(0, MAX_CALLS - len(calls))]
+        for n, v in batch:
+            done.add((n, v))
+        if not batch:
+            return
+        if log:
+            shown = ", ".join(f"{n} {v}" + (f":{mode}" if mode else "") for n, v in batch[:8])
+            log(f"→ разведка: {shown}" + (" …" if len(batch) > 8 else ""))
+
+        def one(x):
+            n, v = x
+            args = {TOOLS[n]["input"]: v}
+            if mode and TOOLS[n]["modes"]:
+                args["mode"] = mode
+            return (n, args, execute(n, args, allowed))
+        with ThreadPoolExecutor(workers) as ex:
+            calls.extend(ex.map(one, batch))
+
+    for _ in range(2):  # 1. полная проверка названных целей: домен-инструменты, затем IP-инструменты их IP
+        wave([(t, v) for t, v in missing(goals, calls)])
+    subs = []
+    for n, a, r in calls:  # 2. поддомены из crt.sh → DNS каждого
+        if n == "crtsh" and isinstance(r, dict) and "error" not in r:
+            subs += [s for s in r.get("names", []) if "*" not in s and s not in goals]
+    subs = list(dict.fromkeys(subs))[:MAX_SUBDOMAINS]
+    wave([("dns", s) for s in subs])
+    ips = []
+    for n, a, r in calls:  # 3. публичные IP всех хостов области → владелец и порты (без VT, чтобы не жечь лимит)
+        if n == "dns" and isinstance(r, dict):
+            for k in ("A", "AAAA"):
+                for i in r.get(k) or []:
+                    try:
+                        if ipaddress.ip_address(i).is_global and i not in ips:
+                            ips.append(i)
+                    except ValueError:
+                        pass
+    wave([(t, i) for i in ips[:MAX_IPS] for t in ("rdap_ip", "shodan_internetdb")])
+    if active and "nmap" in enabled_now:  # 4. активный nmap по хостам области
+        hosts = [g for g in sorted(goals) if "." in g and not g.startswith("http")] + subs
+        hosts = [h for h in dict.fromkeys(hosts) if ("nmap", h) not in done][:MAX_NMAP]
+        wave([("nmap", h) for h in hosts], workers=2, mode="ports")
+        if hosts and len(calls) < MAX_CALLS:  # уязвимости — на основном хосте
+            calls.append(("nmap", {"host": hosts[0], "mode": "vulns"},
+                          execute("nmap", {"host": hosts[0], "mode": "vulns"}, allowed)))
+
+
 def investigate(question, history=(), log=None, chat=chat, execute=execute, broad=None):
     """Модель вызывает инструменты, пока не соберёт данные. Возвращает её последний текст и вызовы."""
     messages = [*history, {"role": "user", "content": question}]
@@ -139,13 +203,8 @@ def investigate(question, history=(), log=None, chat=chat, execute=execute, broa
             messages.append({"role": "tool", "tool_name": x[0], "content": clip(result, LOOP_RESULT)})
         if len(calls) >= MAX_CALLS:
             break
-    for _ in range(2):  # чего модель не вызвала, код проверяет сам; второй круг для IP из DNS
-        todo = [x for x in missing(goals, calls)][:MAX_CALLS - len(calls)] if broad else []
-        if log and todo:
-            log("→ код дополняет: " + ", ".join(f"{t} {v}" for t, v in todo))
-        todo = [(t, {TOOLS[t]["input"]: v}) for t, v in todo]
-        with ThreadPoolExecutor(4) as ex:
-            calls += [(n, a, r) for (n, a), r in zip(todo, ex.map(lambda x: execute(x[0], x[1], allowed), todo))]
+    if broad:  # автономная разведка: код сам пивотит на поддомены и IP области, при необходимости сканирует
+        recon(goals, calls, allowed, active=wants_active(said), log=log, execute=execute)
     return text, calls, broad
 
 def clip(data, limit=MAX_RESULT):

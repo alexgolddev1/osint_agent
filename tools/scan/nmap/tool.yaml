@@ -39,4 +39,4 @@ functions:
       - {name: misconfig, description: "небезопасные конфигурации (default+safe NSE)"}
       - {name: backdoor, description: "признаки бэкдоров и вредоносного ПО"}
       # CVE
-      - {name: cve_check, description: "сопоставление версий служб с известными уязвимостями, требует подтверждения"}
+      - {name: cve_check, description: "сопоставление версий служб с CVE через vulners.com (внешний запрос), требует подтверждения"}

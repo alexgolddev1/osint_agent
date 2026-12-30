@@ -296,11 +296,10 @@ MODES = {
         "--script", "malware"
     ],
 
-    # vulners (точное сопоставление версий с CVE) не входит в стандартный набор NSE,
-    # поэтому используем категорию vuln как детект известных уязвимостей
+    # vulners: сопоставляет версии служб (-sV) с CVE через API vulners.com (внешний запрос)
     "cve_check": [
         "-sT", "-T3", "--top-ports", "1000", "-sV",
-        "--script", "vuln and not (dos or exploit or brute)"
+        "--script", "vulners"
     ],
 }
 

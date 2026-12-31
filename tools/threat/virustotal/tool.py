@@ -83,13 +83,19 @@ def parse(kind, value, data):
     elif kind == "url":
         extra = {"title": a.get("title"), "final_url": a.get("last_final_url"), "redirects": (a.get("redirection_chain") or [])[:5],
                  "categories": categories, "targeted_brand": {k: v for k, v in (a.get("targeted_brand") or {}).items() if v}, "trackers": sorted(a.get("trackers") or {})[:8],
-                 "first_seen": day(a.get("first_submission_date"))}
+                 "first_seen": day(a.get("first_submission_date")), "response_code": a.get("last_http_response_code"),
+                 "serving_ip": (linked(data, "last_serving_ip_address") or [None])[0], "outgoing_links": (a.get("outgoing_links") or [])[:15],
+                 "total_votes": a.get("total_votes") or {}}
     else:
         extra = {"name": a.get("meaningful_name"), "names": (a.get("names") or [])[:5], "type": a.get("type_description"),
                  "size": a.get("size"), "sha256": a.get("sha256"), "first_seen": day(a.get("first_submission_date")),
                  "threat": (a.get("popular_threat_classification") or {}).get("suggested_threat_label"),
                  "sandboxes": [f"{n}: {v.get('category')}" for n, v in (a.get("sandbox_verdicts") or {}).items()][:5],
-                 "tags": (a.get("tags") or [])[:8]}
+                 "tags": (a.get("tags") or [])[:8], "total_votes": a.get("total_votes") or {},
+                 "contacted_domains": linked(data, "contacted_domains")[:15], "contacted_ips": linked(data, "contacted_ips")[:15],
+                 "contacted_urls": count(data, "contacted_urls"), "dropped_files": count(data, "dropped_files"),
+                 "bundled_files": count(data, "bundled_files"), "execution_parents": count(data, "execution_parents"),
+                 "behaviours": count(data, "behaviours")}
     return {**verdict(a), **{k: v for k, v in extra.items() if v not in (None, [], {}, "")}}
 
 ERRORS = {"401": "ключ VirusTotal неверный или не активирован", "403": "ключ VirusTotal не даёт доступа",
@@ -99,9 +105,11 @@ def main(kind, value):
     value = {"domain": c.domain, "ip": c.ip, "url": c.link, "hash": c.file_hash}[kind](value)
     dom_rels = "resolutions,subdomains,siblings,communicating_files,referrer_files,historical_ssl_certificates,historical_whois"
     ip_rels = "resolutions,communicating_files,referrer_files,historical_ssl_certificates,historical_whois"
+    file_rels = "contacted_domains,contacted_ips,contacted_urls,dropped_files,bundled_files,execution_parents,behaviours"
     path = {"domain": f"domains/{value}?relationships={dom_rels}",
-            "ip": f"ip_addresses/{value}?relationships={ip_rels}", "hash": "files/" + value,
-            "url": "urls/" + base64.urlsafe_b64encode(value.encode()).decode().strip("=")}[kind]
+            "ip": f"ip_addresses/{value}?relationships={ip_rels}",
+            "hash": f"files/{value}?relationships={file_rels}",
+            "url": f"urls/{base64.urlsafe_b64encode(value.encode()).decode().strip('=')}?relationships=last_serving_ip_address"}[kind]
     try:
         r = c.get(API + path, {"x-apikey": c.key("VIRUSTOTAL_KEY")}, timeout=15, before=slot)
     except SystemExit as e:

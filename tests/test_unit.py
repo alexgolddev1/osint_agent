@@ -382,6 +382,19 @@ class T(unittest.TestCase):
         self.assertIn("голоса сообщества: за 3, против 1", f)
         self.assertIn("7 файлов", " ".join(agent.signals(calls)))
 
+    def test_virustotal_file_iocs(self):
+        data = {"attributes": {"last_analysis_stats": {"malicious": 50, "suspicious": 0, "harmless": 0, "undetected": 10},
+                               "meaningful_name": "x.exe", "type_description": "PE32"},
+                "relationships": {"contacted_domains": {"data": [{"id": "evil.test"}]},
+                                  "contacted_ips": {"data": [{"id": "9.9.9.9"}]},
+                                  "dropped_files": {"meta": {"count": 4}}, "behaviours": {"meta": {"count": 2}}}}
+        r = self.vt().parse("hash", "0" * 64, data)
+        self.assertEqual((r["contacted_domains"], r["contacted_ips"], r["dropped_files"], r["behaviours"]),
+                         (["evil.test"], ["9.9.9.9"], 4, 2))
+        f = agent.facts([("vt_file", {"hash": "0" * 64}, r)])
+        self.assertIn("обращается к доменам: evil.test", f)
+        self.assertIn("бросает файлов: 4", f)
+
     def test_nmap_modes_consistent(self):
         import yaml
         spec = yaml.safe_load((ROOT / "tools/scan/nmap/tool.yaml").read_text(encoding="utf-8"))

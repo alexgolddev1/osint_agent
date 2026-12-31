@@ -335,7 +335,12 @@ def facts(calls):
                      "past_domains": "другие домены на IP", "subdomains": "поддомены", "trackers": "трекеры",
                      "siblings": "связанные домены", "communicating_files": "общается malware-файлов",
                      "referrer_files": "файлов ссылаются", "historical_ssl_certs": "сертификатов в истории",
-                     "historical_whois": "записей WHOIS в истории"}
+                     "historical_whois": "записей WHOIS в истории",
+                     "contacted_domains": "обращается к доменам", "contacted_ips": "обращается к IP",
+                     "contacted_urls": "обращается к URL", "dropped_files": "бросает файлов",
+                     "bundled_files": "вложенных файлов", "execution_parents": "запускается из файлов",
+                     "behaviours": "отчётов песочницы", "serving_ip": "обслуживающий IP",
+                     "response_code": "HTTP-код ответа", "outgoing_links": "внешние ссылки"}
             if "crtsh" in done:
                 names.pop("subdomains")
             for k, title in names.items():

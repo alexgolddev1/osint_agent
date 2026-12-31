@@ -353,6 +353,35 @@ class T(unittest.TestCase):
         self.assertIn("a.com, DNS:", f)  # основной домен — подробно
         self.assertIn("Поддомены (2) → 9.9.9.9:", f)  # одинаковые пивоты схлопнуты в одну строку
 
+    def test_virustotal_extra_fields(self):
+        data = {"attributes": {
+            "last_analysis_stats": {"malicious": 0, "suspicious": 0, "harmless": 50, "undetected": 40},
+            "popularity_ranks": {"Cisco Umbrella": {"rank": 1234}},
+            "total_votes": {"harmless": 3, "malicious": 1},
+            "last_https_certificate": {"subject": {"CN": "a.test"}, "issuer": {"O": "Let's Encrypt"},
+                                       "validity": {"not_after": "2027-01-01"},
+                                       "extensions": {"subject_alternative_name": ["a.test", "vpn.a.test"]}}},
+            "relationships": {
+                "subdomains": {"data": [{"id": "x.a.test"}]},
+                "siblings": {"data": [{"id": "b.test"}]},
+                "communicating_files": {"meta": {"count": 7}, "data": [{"id": "abc"}]},
+                "referrer_files": {"data": [{"id": "d1"}, {"id": "d2"}]},
+                "historical_ssl_certificates": {"meta": {"count": 12}},
+                "historical_whois": {"meta": {"count": 3}}}}
+        r = self.vt().parse("domain", "a.test", data)
+        self.assertEqual((r["communicating_files"], r["referrer_files"], r["historical_ssl_certs"]), (7, 2, 12))
+        self.assertEqual(r["siblings"], ["b.test"])
+        self.assertEqual(r["https_certificate"]["issuer"], "Let's Encrypt")
+        self.assertIn("vpn.a.test", r["subdomains"])  # SAN-имя из сертификата попало в поддомены
+        self.assertEqual(r["popularity_ranks"], {"Cisco Umbrella": 1234})
+        calls = [("vt_domain", {"domain": "a.test"}, r)]
+        f = agent.facts(calls)
+        self.assertIn("общается malware-файлов: 7", f)
+        self.assertIn("TLS-сертификат: Let's Encrypt", f)
+        self.assertIn("рейтинги:", f)
+        self.assertIn("голоса сообщества: за 3, против 1", f)
+        self.assertIn("7 файлов", " ".join(agent.signals(calls)))
+
     def test_nmap_modes_consistent(self):
         import yaml
         spec = yaml.safe_load((ROOT / "tools/scan/nmap/tool.yaml").read_text(encoding="utf-8"))

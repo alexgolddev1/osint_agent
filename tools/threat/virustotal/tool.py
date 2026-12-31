@@ -41,16 +41,45 @@ def verdict(a):
 def linked(data, name):
     return [x["id"] for x in ((data.get("relationships") or {}).get(name) or {}).get("data") or []]
 
+def count(data, name):
+    """Сколько объектов в связи: meta.count, если есть, иначе длина вернувшейся страницы."""
+    rel = (data.get("relationships") or {}).get(name) or {}
+    meta = (rel.get("meta") or {}).get("count")
+    return meta if meta is not None else len(rel.get("data") or [])
+
+def cert(a):
+    c_ = a.get("last_https_certificate") or {}
+    if not c_:
+        return None
+    san = (c_.get("extensions") or {}).get("subject_alternative_name") or []
+    out = {"subject": (c_.get("subject") or {}).get("CN"),
+           "issuer": (c_.get("issuer") or {}).get("O") or (c_.get("issuer") or {}).get("CN"),
+           "valid_until": (c_.get("validity") or {}).get("not_after"), "san": san[:20]}
+    return {k: v for k, v in out.items() if v}
+
+def trust(a, data):
+    """Поля доверия и бесплатные связи — приходят в том же ответе, без лишних запросов."""
+    return {"popularity_ranks": {k: v.get("rank") for k, v in (a.get("popularity_ranks") or {}).items() if v.get("rank")},
+            "total_votes": a.get("total_votes") or {},
+            "https_certificate": cert(a),
+            "communicating_files": count(data, "communicating_files"),
+            "referrer_files": count(data, "referrer_files"),
+            "historical_ssl_certs": count(data, "historical_ssl_certificates"),
+            "historical_whois": count(data, "historical_whois")}
+
 def parse(kind, value, data):
     a = data.get("attributes") or {}
     categories = sorted({str(x) for x in (a.get("categories") or {}).values()})[:6]
     if kind == "domain":
+        subs = linked(data, "subdomains")[:40]
+        san = (cert(a) or {}).get("san") or []
+        subs = list(dict.fromkeys(subs + [h.lower() for h in san if h.endswith("." + value)]))[:60]
         extra = {"categories": categories, "first_seen": day(a.get("first_seen_date")), "tags": a.get("tags"),
                  "past_ips": [i.removesuffix(value) for i in linked(data, "resolutions")][:10],
-                 "subdomains": linked(data, "subdomains")[:40]}
+                 "subdomains": subs, "siblings": linked(data, "siblings")[:15], **trust(a, data)}
     elif kind == "ip":
         extra = {"network_owner": a.get("as_owner"), "asn": a.get("asn"), "country": a.get("country"), "tags": a.get("tags"),
-                 "past_domains": [i.removeprefix(value) for i in linked(data, "resolutions")][:10]}
+                 "past_domains": [i.removeprefix(value) for i in linked(data, "resolutions")][:10], **trust(a, data)}
     elif kind == "url":
         extra = {"title": a.get("title"), "final_url": a.get("last_final_url"), "redirects": (a.get("redirection_chain") or [])[:5],
                  "categories": categories, "targeted_brand": {k: v for k, v in (a.get("targeted_brand") or {}).items() if v}, "trackers": sorted(a.get("trackers") or {})[:8],
@@ -68,8 +97,10 @@ ERRORS = {"401": "ключ VirusTotal неверный или не активи�
 
 def main(kind, value):
     value = {"domain": c.domain, "ip": c.ip, "url": c.link, "hash": c.file_hash}[kind](value)
-    path = {"domain": "domains/" + value + "?relationships=resolutions,subdomains",
-            "ip": "ip_addresses/" + value + "?relationships=resolutions", "hash": "files/" + value,
+    dom_rels = "resolutions,subdomains,siblings,communicating_files,referrer_files,historical_ssl_certificates,historical_whois"
+    ip_rels = "resolutions,communicating_files,referrer_files,historical_ssl_certificates,historical_whois"
+    path = {"domain": f"domains/{value}?relationships={dom_rels}",
+            "ip": f"ip_addresses/{value}?relationships={ip_rels}", "hash": "files/" + value,
             "url": "urls/" + base64.urlsafe_b64encode(value.encode()).decode().strip("=")}[kind]
     try:
         r = c.get(API + path, {"x-apikey": c.key("VIRUSTOTAL_KEY")}, timeout=15, before=slot)

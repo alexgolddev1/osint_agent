@@ -265,6 +265,8 @@ def signals(calls):
                 found.append(f"{v}: вредоносным считают {r['malicious']} из сервисов VirusTotal, возможно ложное срабатывание")
             if r.get("targeted_brand"):
                 found.append(f"{v}: возможна маскировка под бренд {join(list(r['targeted_brand'].values()))}")
+            if r.get("communicating_files"):
+                found.append(f"{v}: с целью общаются {r['communicating_files']} файлов из базы VirusTotal (возможно вредоносных)")
         if n == "nmap":
             for h in r.get("hosts", [r]):
                 label = h.get("ip") or v
@@ -330,7 +332,10 @@ def facts(calls):
             # past_ips не показываем (дублирует историю DNS), поддомены — только если не было crtsh
             names = {"flagged_by": "отметили", "threat": "угроза", "name": "имя", "type": "тип", "size": "размер, байт",
                      "first_seen": "впервые замечен", "categories": "категории", "sandboxes": "песочницы",
-                     "past_domains": "другие домены на IP", "subdomains": "поддомены", "trackers": "трекеры"}
+                     "past_domains": "другие домены на IP", "subdomains": "поддомены", "trackers": "трекеры",
+                     "siblings": "связанные домены", "communicating_files": "общается malware-файлов",
+                     "referrer_files": "файлов ссылаются", "historical_ssl_certs": "сертификатов в истории",
+                     "historical_whois": "записей WHOIS в истории"}
             if "crtsh" in done:
                 names.pop("subdomains")
             for k, title in names.items():
@@ -339,6 +344,15 @@ def facts(calls):
                     val = [x for x in val if not x[:1].isdigit()][:8]  # отсекаем мусорные фрагменты IP
                 if val:
                     lines.append(f"  - {title}: {join(val)}")
+            cert = r.get("https_certificate") or {}
+            if cert:
+                lines.append(f"  - TLS-сертификат: {cert.get('issuer', '?')}; до {cert.get('valid_until', '?')}"
+                             + (f"; SAN-имён {len(cert['san'])}" if cert.get("san") else ""))
+            if r.get("popularity_ranks"):
+                lines.append("  - рейтинги: " + join([f"{k}:{rank}" for k, rank in r["popularity_ranks"].items()]))
+            votes = r.get("total_votes") or {}
+            if votes.get("harmless") or votes.get("malicious"):
+                lines.append(f"  - голоса сообщества: за {votes.get('harmless', 0)}, против {votes.get('malicious', 0)}")
         elif n == "open_page":
             lines.append(f"- **Страница:** {r['title'] or 'без заголовка'}; {r['final_url']}")
             if len(r["redirects"]) > 1:

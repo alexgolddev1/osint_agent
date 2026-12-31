@@ -15,6 +15,7 @@ LOOP_RESULT = 900  # короче, пока модель выбирает инс
 MAX_SUBDOMAINS = 25  # сколько поддоменов (crt.sh + VirusTotal) раскапывать
 MAX_IPS = 10  # сколько публичных IP области проверять
 MAX_NMAP = 6  # сколько хостов активно сканировать
+MAX_PROBE = 10  # сколько поддоменов бегло открыть (какое приложение там крутится)
 # при этих словах в запросе разведка включает активный nmap; иначе остаётся пассивной
 ACTIVE_WORDS = ("скан", "просканир", "уязвим", "аудит", "audit", "nmap", "порт", "port", "cve", "пентест", "pentest", "vuln", "exploit")
 REPORTS = Path(os.getenv("REPORTS_DIR", "reports"))
@@ -50,7 +51,8 @@ def execute(name, args, allowed):
     if kind == "text":
         related = bool(value) and value.lower() in getattr(allowed, "text", "")
     if kind == "url":
-        related = urllib.parse.urlsplit(value).hostname in allowed
+        host = urllib.parse.urlsplit(value).hostname or ""
+        related = host in allowed or any(host == a or host.endswith("." + a) for a in allowed)
     if value not in allowed and not (kind in ("domain", "url", "text", "host") and related):
         return {"error": f"Цель {value} не указана пользователем. Запрос отклонён"}
     if tool["query_needs"] and urllib.parse.urlsplit(value).query and not any(w in getattr(allowed, "text", "") for w in tool["query_needs"]):
@@ -149,6 +151,8 @@ def recon(goals, calls, allowed, active, log=None, execute=execute):
     subs = [s for s in dict.fromkeys(subs)
             if "*" not in s and s not in goals and any(s == g or s.endswith("." + g) for g in roots)][:MAX_SUBDOMAINS]
     wave([("dns", s) for s in subs])
+    # 2b. бегло открываем страницы поддоменов — какое приложение там крутится (заголовок, редиректы)
+    wave([("open_page", f"https://{s}/") for s in subs[:MAX_PROBE]], workers=3)
     ips = []
     for n, a, r in calls:  # 3. публичные IP всех хостов области → владелец и порты (без VT, чтобы не жечь лимит)
         if n == "dns" and isinstance(r, dict):
@@ -383,7 +387,7 @@ def facts(calls):
         else:
             lines.append(f"- **{v}, {n}:** {clip(r, 600)}")
     for ips_t, hosts in plain_dns.items():
-        lines.append(f"- **Поддомены ({len(hosts)}) → {', '.join(ips_t) or 'без A'}:** {join(hosts, 20)}")
+        lines.append(f"- **Поддомены ({len(hosts)}) → {', '.join(ips_t) or 'без A'}:** {join(hosts, 40)}")
     return "\n".join(lines) or "Данных нет."
 
 def unknown(text, source):

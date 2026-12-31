@@ -332,6 +332,7 @@ class T(unittest.TestCase):
         agent.recon(goals, calls, agent.Allowed(goals), active=True, execute=fake)
         self.assertIn(("dns", "x.a.com", None), seen)  # пивот на поддомены
         self.assertIn(("dns", "y.a.com", None), seen)
+        self.assertIn(("open_page", "https://x.a.com/", None), seen)  # бегло открыли страницу поддомена
         self.assertNotIn("*.a.com", [v for _, v, _ in seen])  # wildcard пропущен
         self.assertIn(("rdap_ip", "5.6.7.8", None), seen)  # IP поддомена проверен
         self.assertIn(("nmap", "1.2.3.4", "ports"), seen)  # скан по уникальным IP, не по хостам

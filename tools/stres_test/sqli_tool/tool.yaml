@@ -1,0 +1,24 @@
+note: >-
+  Неразрушающая проверка веб-приложения на признаки SQL-инъекций. Проверяйте только свои
+  приложения или с письменного разрешения владельца. Инструмент ищет признаки, данные из БД
+  не выгружает. Цель ограничена областью запроса; внутренние адреса отклоняются.
+functions:
+  - name: sqli_audit
+    input: url
+    timeout: 200
+    mode_default: sqli_scan
+    # ссылка с параметрами уходит, только если пользователь сам назвал проверку на инъекции
+    query_needs: [sqli, инъекц, injection, sql]
+    description: >-
+      Проверка публичного URL с параметрами на признаки SQL-инъекций: error-based, boolean-blind,
+      time-blind (с учётом базового RTT), число колонок, параметры сортировки, HTTP-заголовки и cookie.
+      Неразрушающая, без выгрузки данных. Запускай только по прямой просьбе проверить цель на
+      SQL-инъекции. Выбери режим в поле mode.
+    modes:
+      - {name: sqli_scan, description: "авто: error-based + boolean-blind + быстрый time-тест по всем параметрам"}
+      - {name: sqli_error_based, description: "ошибки СУБД в ответе на кавычку (error-based)"}
+      - {name: sqli_boolean_blind, description: "различие ответов на true/false условие (boolean-blind)"}
+      - {name: sqli_time_blind, description: "задержка ответа на SLEEP с учётом базового RTT (time-blind)"}
+      - {name: sqli_union_probe, description: "число колонок через ORDER BY / UNION SELECT NULL"}
+      - {name: sqli_order_by, description: "инъекции в параметрах сортировки"}
+      - {name: sqli_headers_check, description: "кавычка в User-Agent, Referer, X-Forwarded-For, cookie"}

@@ -35,6 +35,13 @@ def host(v):
     except SystemExit:
         return domain(v)
 
+def cve(v):
+    """Идентификатор CVE. Это публичный номер уязвимости, а не цель, поэтому к области не привязан."""
+    v = v.strip().upper()
+    if not re.fullmatch(r"CVE-\d{4}-\d{4,}", v):
+        sys.exit("Нужен идентификатор CVE, например CVE-2021-44228")
+    return v
+
 def key(name):
     v = os.getenv(name)
     if not v:

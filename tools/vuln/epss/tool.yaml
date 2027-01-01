@@ -1,0 +1,6 @@
+site: https://www.first.org/epss/
+note: FIRST EPSS — вероятность того, что CVE начнут эксплуатировать в ближайшие 30 дней. Публичный API.
+functions:
+  - name: cve_epss
+    input: cve
+    description: "EPSS: вероятность эксплуатации CVE (0..1) и перцентиль среди всех CVE. Помогает расставить приоритеты"

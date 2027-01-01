@@ -1,0 +1,6 @@
+site: https://nvd.nist.gov/
+note: Официальная база уязвимостей NVD. Публичный API, без ключа (лимит ~5 запросов за 30 c, кэш 24 ч снижает нагрузку).
+functions:
+  - name: cve_lookup
+    input: cve
+    description: "NVD: что за уязвимость по номеру CVE — описание, оценка CVSS и severity, класс CWE, ссылки. Как работает и насколько критична"

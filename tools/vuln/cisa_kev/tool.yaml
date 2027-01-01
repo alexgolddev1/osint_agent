@@ -1,0 +1,6 @@
+site: https://www.cisa.gov/known-exploited-vulnerabilities-catalog
+note: Каталог CISA KEV — уязвимости, которые эксплуатируются в реальных атаках. Публичный, без ключа.
+functions:
+  - name: cve_exploited
+    input: cve
+    description: "CISA KEV: эксплуатируется ли CVE в реальных атаках сейчас; вендор, продукт, дата добавления, связь с ransomware"

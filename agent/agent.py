@@ -16,6 +16,8 @@ MAX_SUBDOMAINS = 25  # сколько поддоменов (crt.sh + VirusTotal)
 MAX_IPS = 10  # сколько публичных IP области проверять
 MAX_NMAP = 6  # сколько хостов активно сканировать
 MAX_PROBE = 10  # сколько поддоменов бегло открыть (какое приложение там крутится)
+MAX_CVES = 6  # сколько найденных CVE прогнать по базам уязвимостей
+CVE_RE = re.compile(r"CVE-\d{4}-\d{4,}", re.I)
 # при этих словах в запросе разведка включает активный nmap; иначе остаётся пассивной
 ACTIVE_WORDS = ("скан", "просканир", "уязвим", "аудит", "audit", "nmap", "порт", "port", "cve", "пентест", "pentest", "vuln", "exploit")
 REPORTS = Path(os.getenv("REPORTS_DIR", "reports"))
@@ -44,7 +46,7 @@ def execute(name, args, allowed):
     tool = TOOLS[name]
     kind = tool["input"]
     try:
-        value = {"domain": c.domain, "ip": c.ip, "url": c.link, "hash": c.file_hash, "text": str.strip, "host": c.host}[kind](str(args.get(kind, "")))
+        value = {"domain": c.domain, "ip": c.ip, "url": c.link, "hash": c.file_hash, "text": str.strip, "host": c.host, "cve": c.cve}[kind](str(args.get(kind, "")))
     except SystemExit as e:
         return {"error": str(e)}
     related = any(value.endswith("." + a) or (name == "rdap" and a.endswith("." + value)) for a in allowed)
@@ -53,7 +55,9 @@ def execute(name, args, allowed):
     if kind == "url":
         host = urllib.parse.urlsplit(value).hostname or ""
         related = host in allowed or any(host == a or host.endswith("." + a) for a in allowed)
-    if value not in allowed and not (kind in ("domain", "url", "text", "host") and related):
+    if kind == "cve":  # публичный номер уязвимости, не цель: справочный запрос в базы CVE всегда разрешён
+        related = True
+    if value not in allowed and not (kind in ("domain", "url", "text", "host", "cve") and related):
         return {"error": f"Цель {value} не указана пользователем. Запрос отклонён"}
     if tool["query_needs"] and urllib.parse.urlsplit(value).query and not any(w in getattr(allowed, "text", "") for w in tool["query_needs"]):
         return {"error": f"ссылка с параметрами не отправлена, в ней могут быть личные данные. Чтобы отправить, назовите в запросе {tool['query_needs'][0]}"}
@@ -170,6 +174,28 @@ def recon(goals, calls, allowed, active, log=None, execute=execute):
         if scan_ips and len(calls) < MAX_CALLS:  # уязвимости — на основном IP
             calls.append(("nmap", {"host": scan_ips[0], "mode": "vulns"},
                           execute("nmap", {"host": scan_ips[0], "mode": "vulns"}, allowed)))
+    # 5. найденные CVE (из nmap и Shodan) прогоняем по базам уязвимостей: реальна ли дыра, эксплуатируется ли
+    cves = collect_cves(calls)[:MAX_CVES]
+    for vtool in ("cve_lookup", "cve_exploited", "cve_epss", "cve_vulners"):
+        if vtool in enabled_now:
+            wave([(vtool, cve) for cve in cves], workers=3)
+
+
+def collect_cves(calls):
+    """Номера CVE из ответов nmap и Shodan — их мы потом проверяем по базам уязвимостей."""
+    found = []
+    for n, a, r in calls:
+        if not (isinstance(r, dict) and "error" not in r):
+            continue
+        if n == "shodan_internetdb":
+            found += [x for x in (r.get("vulns") or []) if isinstance(x, str)]
+        if n == "nmap":
+            for h in r.get("hosts", [r]):
+                blobs = [fd.get("output", "") for p in h.get("ports", []) for fd in p.get("findings", [])]
+                blobs += [fd.get("output", "") for fd in h.get("host_findings", [])]
+                blobs += [v.get("output", "") for v in h.get("vulns", [])]
+                found += CVE_RE.findall(" ".join(blobs))
+    return list(dict.fromkeys(x.upper() for x in found))
 
 
 def investigate(question, history=(), log=None, chat=chat, execute=execute, broad=None):
@@ -283,6 +309,15 @@ def signals(calls):
             first, last = (urllib.parse.urlsplit(u).hostname for u in (v, r["final_url"]))
             if first.removeprefix("www.") != last.removeprefix("www."):
                 found.append(f"{first}: ссылка ведёт на другой домен {last}")
+        if n == "cve_exploited" and r.get("known_exploited"):
+            found.append(f"{v}: активно эксплуатируется в атаках (CISA KEV, добавлен {r.get('date_added', '?')})"
+                         + (", применяется в ransomware" if r.get("ransomware") == "Known" else ""))
+        if n == "cve_epss" and isinstance(r.get("epss"), (int, float)) and r["epss"] >= 0.5:
+            found.append(f"{v}: высокая вероятность эксплуатации, EPSS {round(r['epss'] * 100)}%")
+        if n == "cve_lookup" and isinstance(r.get("cvss"), (int, float)) and r["cvss"] >= 9:
+            found.append(f"{v}: критическая уязвимость, CVSS {r['cvss']} ({r.get('severity', '')})")
+        if n == "cve_vulners" and r.get("has_exploit"):
+            found.append(f"{v}: для уязвимости есть публичный эксплойт (Vulners)")
         if n == "shodan_internetdb":
             if r.get("vulns_total"):
                 found.append(f"{v}: Shodan указывает {r['vulns_total']} возможных уязвимостей (не подтверждены)")
@@ -369,6 +404,19 @@ def facts(calls):
             if r["description"]:
                 lines.append(f"- **Описание страницы:** {r['description']}")
             lines.append(f"- **Внешние домены на странице:** {join(r['external_domains'], 25)}")
+        elif n == "cve_lookup":
+            lines.append(f"- **{v} (NVD):** CVSS {r.get('cvss', '?')} {r.get('severity', '')}; CWE {join(r.get('cwe', []), 4)}; {r.get('description', '')[:400]}")
+        elif n == "cve_exploited":
+            if r.get("known_exploited"):
+                lines.append(f"- **{v} (CISA KEV):** эксплуатируется в реальных атаках; {r.get('vendor', '')} {r.get('product', '')}; добавлен {r.get('date_added', '')}; ransomware: {r.get('ransomware', '')}")
+            else:
+                lines.append(f"- **{v} (CISA KEV):** в каталоге активно эксплуатируемых не числится")
+        elif n == "cve_epss":
+            lines.append(f"- **{v} (EPSS):** вероятность эксплуатации {round((r.get('epss') or 0) * 100, 1)}% (перцентиль {round((r.get('percentile') or 0) * 100)})")
+        elif n == "cve_osv":
+            lines.append(f"- **{v} (OSV):** {join(r.get('aliases', []), 5)}; пакеты: {join(r.get('affected_packages', []), 8)}; {r.get('summary', '')[:300]}")
+        elif n == "cve_vulners":
+            lines.append(f"- **{v} (Vulners):** CVSS {r.get('cvss', '?')}; эксплойт: {'есть' if r.get('has_exploit') else 'не найден'}{'; ' + join(r.get('exploits', []), 5) if r.get('exploits') else ''}")
         elif n == "shodan_internetdb":
             lines.append(f"- **{v}, Shodan:** порты {join(r['ports'], 20)}; хосты: {join(r['hostnames'], 8)}; возможные уязвимости: {join(r['vulns'], 10) if r['vulns'] else 'не указаны'}")
         elif n == "nmap":

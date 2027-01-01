@@ -41,6 +41,7 @@ services:
       IPINFO_TOKEN: ${IPINFO_TOKEN:-}
       VIEWDNS_KEY: ${VIEWDNS_KEY:-}
       VIRUSTOTAL_KEY: ${VIRUSTOTAL_KEY:-}
+      VULNERS_KEY: ${VULNERS_KEY:-}
     volumes:
       - agent_cache:/app/cache
       - ./reports:/app/reports

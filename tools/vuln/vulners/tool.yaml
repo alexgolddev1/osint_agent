@@ -1,0 +1,9 @@
+site: https://vulners.com/
+key: VULNERS_KEY
+note: >-
+  Vulners — сводка по CVE, наличие публичных эксплойтов и PoC, бюллетени. Нужен API-ключ
+  (некоммерческое использование); запрос с номером CVE уходит во внешний сервис vulners.com.
+functions:
+  - name: cve_vulners
+    input: cve
+    description: "Vulners: сводка по CVE, есть ли публичные эксплойты и PoC, ссылки на бюллетени"

@@ -403,5 +403,99 @@ class T(unittest.TestCase):
         self.assertIn("ports", declared)
         self.assertEqual(set(declared) - set(self.nmap().MODES), set())  # каждый режим меню определён в modes.py
 
+    def load(self, folder):  # загрузить tool.py инструмента отдельным модулем (как nmap выше)
+        spec = importlib.util.spec_from_file_location(folder.replace("/", "_"), ROOT / "tools" / folder / "tool.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    def test_sqli_detect_and_guard(self):
+        m = self.load("stres_test/sqli_tool")
+        with self.assertRaises(SystemExit):  # внутренний адрес не проверяем
+            m.resolve("10.0.0.1")
+        self.assertEqual(m.db_error("You have an error in your SQL syntax; MariaDB server", "")[0], "MySQL")
+        self.assertIsNone(m.db_error("SQL syntax error", "SQL syntax error")[0])  # та же ошибка в базовом ответе — не признак
+        m.resolve = lambda host: "93.184.216.34"  # не ходим в сеть
+
+        def fake(ip, tls, host, path, port=None, **kw):
+            import urllib.parse
+            body = ("You have an error in your SQL syntax; check the manual that corresponds to your MySQL"
+                    if "'" in urllib.parse.unquote(path) else "обычная страница")
+            return {"status": 200, "len": len(body), "text": body, "elapsed": 0.1, "server": "nginx"}
+
+        m.fetch = fake
+        r = m.audit("sqli_error_based", "http://site.test/item?id=1")
+        self.assertEqual(r["resolved_ip"], "93.184.216.34")
+        self.assertTrue(any(f["test"] == "error_based" and f["dbms"] == "MySQL" for f in r["findings"]))
+        self.assertEqual(r["verdict"], "вероятна SQL-инъекция")
+        clean = self.load("stres_test/sqli_tool")  # без признаков → ничего не найдено
+        clean.resolve = lambda host: "93.184.216.34"
+        clean.fetch = lambda *a, **k: {"status": 200, "len": 2, "text": "ok", "elapsed": 0.1, "server": "x"}
+        self.assertEqual(clean.audit("sqli_headers_check", "http://site.test/")["verdict"], "признаков SQL-инъекции не найдено")
+
+    def test_resilience_logic_and_guard(self):
+        m = self.load("stres_test/resilience_tool")
+        with self.assertRaises(SystemExit):  # внутренний адрес не проверяем
+            m.resolve("192.168.1.1")
+        codes, errors = m.tally([(200, 0.1, None), (200, 0.2, None), (429, 0.0, None), (None, 0.0, "timeout")])
+        self.assertEqual(codes, {"200": 2, "429": 1})
+        self.assertEqual(errors, {"timeout": 1})
+        self.assertIn("p95_ms", m.latency([(200, 0.1, None), (200, 0.2, None), (200, 0.3, None)]))
+        self.assertLessEqual(m.MAX_REQUESTS, 300)  # лимит остаётся жёстким
+        m.resolve = lambda host: "93.184.216.34"
+        m.scheme = lambda ip, host: True
+        m.one = lambda ip, tls, host: (429, 0.05, None)  # сервер отвечает 429 — rate limit
+        r = m.check("rate_limit_check", "site.test")
+        self.assertTrue(r["rate_limited"])
+        self.assertEqual((r["resolved_ip"], r["scheme"], r["mode"]), ("93.184.216.34", "https", "rate_limit_check"))
+
+    def test_cve_intel(self):
+        def run(folder, fn, fixture):
+            m = self.load(folder)
+            with unittest.mock.patch.object(c, "get", lambda *a, **k: fixture):
+                return getattr(m, fn)("CVE-2021-44228")
+
+        nvd = run("vuln/nvd", "lookup", {"vulnerabilities": [{"cve": {
+            "id": "CVE-2021-44228", "published": "2021-12-10T00:00", "vulnStatus": "Analyzed",
+            "descriptions": [{"lang": "en", "value": "Log4Shell RCE"}],
+            "metrics": {"cvssMetricV31": [{"cvssData": {"baseScore": 10.0, "baseSeverity": "CRITICAL", "vectorString": "CVSS:3.1/x"}}]},
+            "weaknesses": [{"description": [{"value": "CWE-917"}]}], "references": [{"url": "https://a"}]}}]})
+        self.assertEqual((nvd["cvss"], nvd["severity"]), (10.0, "CRITICAL"))
+        self.assertIn("CWE-917", nvd["cwe"])
+        kev = run("vuln/cisa_kev", "check", {"catalogVersion": "1", "vulnerabilities": [{
+            "cveID": "CVE-2021-44228", "vendorProject": "Apache", "product": "Log4j2",
+            "dateAdded": "2021-12-10", "knownRansomwareCampaignUse": "Known", "requiredAction": "patch"}]})
+        self.assertTrue(kev["known_exploited"])
+        self.assertEqual(kev["ransomware"], "Known")
+        self.assertFalse(run("vuln/cisa_kev", "check", {"vulnerabilities": []})["known_exploited"])
+        self.assertAlmostEqual(run("vuln/epss", "lookup", {"data": [{"epss": "0.99999", "percentile": "1.0", "date": "2027-01-01"}]})["epss"], 0.99999)
+        osv = run("vuln/osv", "lookup", {"id": "CVE-2021-44228", "aliases": ["GHSA-jfh8-c2jp-5v3q"], "summary": "Log4Shell",
+                                         "affected": [{"package": {"name": "log4j-core", "ecosystem": "Maven"}}],
+                                         "severity": [{"score": "CVSS:3.1/x"}], "references": [{"url": "https://a"}]})
+        self.assertIn("GHSA-jfh8-c2jp-5v3q", osv["aliases"])
+        self.assertIn("log4j-core", osv["affected_packages"])
+
+    def test_cve_autonomy_and_guard(self):
+        with unittest.mock.patch.object(agent, "run", return_value={"cve": "CVE-2021-44228", "source": "NVD", "cvss": 10.0}):
+            r = agent.execute("cve_lookup", {"cve": "CVE-2021-44228"}, agent.Allowed())  # cve разрешён без привязки к цели
+        self.assertNotIn("error", r)
+        calls = [
+            ("nmap", {"host": "1.2.3.4", "mode": "vulns"}, {"hosts": [{"ip": "1.2.3.4", "ports": [], "host_findings": [],
+             "vulns": [{"port": "80/tcp", "script": "x", "output": "VULNERABLE CVE-2011-3192 and CVE-2021-44228"}]}]}),
+            ("shodan_internetdb", {"ip": "1.2.3.4"}, {"vulns": ["CVE-2017-5638"]}),
+        ]
+        self.assertEqual(set(agent.collect_cves(calls)), {"CVE-2011-3192", "CVE-2021-44228", "CVE-2017-5638"})
+        s = " ".join(agent.signals([
+            ("cve_exploited", {"cve": "CVE-2021-44228"}, {"known_exploited": True, "date_added": "2021-12-10", "ransomware": "Known"}),
+            ("cve_epss", {"cve": "CVE-2021-44228"}, {"epss": 0.99}),
+            ("cve_lookup", {"cve": "CVE-2021-44228"}, {"cvss": 10.0, "severity": "CRITICAL"}),
+        ]))
+        self.assertIn("активно эксплуатируется", s)
+        self.assertIn("EPSS", s)
+        self.assertIn("CVSS 10.0", s)
+        f = agent.facts([("cve_exploited", {"cve": "CVE-2021-44228"},
+                          {"known_exploited": True, "vendor": "Apache", "product": "Log4j2", "date_added": "2021-12-10", "ransomware": "Known"})])
+        self.assertIn("эксплуатируется в реальных атаках", f)
+
 if __name__ == "__main__":
     unittest.main()

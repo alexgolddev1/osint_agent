@@ -1,0 +1,6 @@
+site: https://osv.dev/
+note: OSV.dev — уязвимости пакетов с открытым кодом, включает GitHub Security Advisories (GHSA). Публичный API.
+functions:
+  - name: cve_osv
+    input: cve
+    description: "OSV.dev: уязвимость в библиотеках и зависимостях по CVE; алиасы (GHSA), затронутые пакеты и экосистемы, severity, ссылки"

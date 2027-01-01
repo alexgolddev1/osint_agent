@@ -3,7 +3,7 @@ import os
 import yaml
 from common.runner import ROOT
 
-INPUTS = {"domain", "ip", "url", "hash", "text", "host"}
+INPUTS = {"domain", "ip", "url", "hash", "text", "host", "cve"}
 
 def load(root=ROOT / "tools"):
     tools = {}

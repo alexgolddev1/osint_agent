@@ -321,35 +321,38 @@ class T(unittest.TestCase):
         self.assertTrue(agent.wants_active("Взломай a.com"))      # намерение атаки включает активный режим
         self.assertTrue(agent.wants_active("атакуй a.com"))
         self.assertFalse(agent.wants_active("сделай отчёт по a.com"))
-        goals = {"a.com"}
-        calls = [
-            ("crtsh", {"domain": "a.com"}, {"names": ["a.com", "x.a.com", "y.a.com", "*.a.com"], "total": 4, "source": "crt.sh"}),
-            ("dns", {"domain": "a.com"}, {"A": ["1.2.3.4"]}),
-        ]
         seen = []
         def fake(name, args, allowed):
             v = next(iter(args.values()))
             seen.append((name, v, args.get("mode")))
             return {"A": ["5.6.7.8"]} if name == "dns" else {"ok": 1}
-        agent.recon(goals, calls, agent.Allowed(goals), active=True, execute=fake)
-        self.assertIn(("dns", "x.a.com", None), seen)  # пивот на поддомены
-        self.assertIn(("dns", "y.a.com", None), seen)
-        self.assertIn(("open_page", "https://x.a.com/", None), seen)  # бегло открыли страницу поддомена
-        self.assertNotIn("*.a.com", [v for _, v, _ in seen])  # wildcard пропущен
-        self.assertIn(("rdap_ip", "5.6.7.8", None), seen)  # IP поддомена проверен
-        self.assertIn(("nmap", "1.2.3.4", "ports"), seen)  # скан по уникальным IP, не по хостам
-        self.assertIn(("nmap", "5.6.7.8", "ports"), seen)
-        self.assertIn(("nmap", "1.2.3.4", "vulns"), seen)  # уязвимости на основном IP
-        self.assertEqual(len([s for s in seen if s[0] == "nmap" and s[2] == "ports"]), 2)  # один скан на IP, без дублей
-        self.assertIn(("http_fingerprint", "a.com", None), seen)  # веб-фингерпринт хостов с A-записью
+
+        # Активный режим: СТРОГО названные цели, без авто-пивота на обнаруженные поддомены.
+        seed = lambda: [
+            ("crtsh", {"domain": "a.com"}, {"names": ["a.com", "x.a.com", "y.a.com", "*.a.com"], "total": 4, "source": "crt.sh"}),
+            ("dns", {"domain": "a.com"}, {"A": ["1.2.3.4"]}),
+        ]
+        agent.recon({"a.com"}, seed(), agent.Allowed({"a.com"}), active=True, execute=fake)
+        self.assertFalse([s for s in seen if s[1] in ("x.a.com", "y.a.com")])  # на поддомены НЕ ходим
+        self.assertFalse([s for s in seen if s[0] == "open_page"])             # и страницы их не открываем
+        self.assertFalse([s for s in seen if s[1] == "5.6.7.8"])               # IP поддомена не появляется
+        self.assertIn(("nmap", "1.2.3.4", "ports"), seen)                      # скан только по IP названной цели
+        self.assertIn(("nmap", "1.2.3.4", "vulns"), seen)
+        self.assertIn(("http_fingerprint", "a.com", None), seen)               # веб-фингерпринт — только названной цели
         self.assertIn(("whatweb", "a.com", None), seen)
-        self.assertIn(("tls_audit", "a.com", None), seen)         # TLS-аудит основного хоста
+        self.assertIn(("tls_audit", "a.com", None), seen)
         self.assertFalse([s for s in seen if s[0] in ("sqli_audit", "resilience_check")])  # интрузивные — НЕ в авто-режиме
+
+        # Пассивное исследование: поддомены раскапываются (read-only), активных инструментов нет.
         seen.clear()
-        agent.recon({"a.com"}, [("crtsh", {"domain": "a.com"}, {"names": ["x.a.com"], "total": 1, "source": "crt.sh"})],
-                    agent.Allowed({"a.com"}), active=False, execute=fake)
-        self.assertFalse([s for s in seen if s[0] == "nmap"])  # без намерения сканировать nmap не запускается
-        self.assertFalse([s for s in seen if s[0] in ("http_fingerprint", "whatweb", "tls_audit")])  # и веб-аудита тоже нет
+        agent.recon({"a.com"}, seed(), agent.Allowed({"a.com"}), active=False, execute=fake)
+        self.assertIn(("dns", "x.a.com", None), seen)                          # пивот на поддомены
+        self.assertIn(("dns", "y.a.com", None), seen)
+        self.assertIn(("open_page", "https://x.a.com/", None), seen)
+        self.assertNotIn("*.a.com", [v for _, v, _ in seen])                   # wildcard пропущен
+        self.assertIn(("rdap_ip", "5.6.7.8", None), seen)                      # IP поддомена проверен (пассивно)
+        self.assertFalse([s for s in seen if s[0] == "nmap"])                  # без намерения — никакого активного скана
+        self.assertFalse([s for s in seen if s[0] in ("http_fingerprint", "whatweb", "tls_audit")])
 
     def test_facts_groups_subdomains(self):
         calls = [

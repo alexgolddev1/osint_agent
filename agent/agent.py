@@ -156,9 +156,14 @@ def recon(goals, calls, allowed, active, log=None, execute=execute):
             subs += r["subdomains"]
     subs = [s for s in dict.fromkeys(subs)
             if "*" not in s and s not in goals and any(s == g or s.endswith("." + g) for g in roots)][:MAX_SUBDOMAINS]
-    wave([("dns", s) for s in subs])
-    # 2b. бегло открываем страницы поддоменов — какое приложение там крутится (заголовок, редиректы)
-    wave([("open_page", f"https://{s}/") for s in subs[:MAX_PROBE]], workers=3)
+    # Активная задача (скан/аудит/взлом/атака) = строго названные цели. На обнаруженные поддомены НЕ
+    # пивотим: задача поставлена точно, а подставной поддомен из ответа инструмента не должен стать
+    # целью активных действий. Нужно проверить несколько — они называются явно и попадают в goals.
+    # Пассивное OSINT-исследование (active=False) по-прежнему раскапывает поддомены — это read-only.
+    if not active:
+        wave([("dns", s) for s in subs])
+        # 2b. бегло открываем страницы поддоменов — какое приложение там крутится (заголовок, редиректы)
+        wave([("open_page", f"https://{s}/") for s in subs[:MAX_PROBE]], workers=3)
     ips = []
     for n, a, r in calls:  # 3. публичные IP всех хостов области → владелец и порты (без VT, чтобы не жечь лимит)
         if n == "dns" and isinstance(r, dict):

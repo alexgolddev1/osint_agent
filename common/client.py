@@ -42,6 +42,27 @@ def cve(v):
         sys.exit("Нужен идентификатор CVE, например CVE-2021-44228")
     return v
 
+def resolve_public(target):
+    """Домен или IP → публичный IPv4 через dns.google (а не локальный резолвер сервера).
+    Активным инструментам это не даёт split-horizon DNS увести проверку во внутреннюю сеть;
+    внутренние и зарезервированные адреса отклоняются."""
+    target = host(target)
+    try:
+        if ipaddress.ip_address(target).is_global:
+            return target
+        sys.exit(f"{target} — внутренний или зарезервированный адрес, запрос отклонён")
+    except ValueError:
+        pass
+    answer = get(url("https://dns.google/resolve", name=target, type="A"), timeout=15).get("Answer") or []
+    for a in answer:
+        if a.get("type") == 1:
+            try:
+                if ipaddress.ip_address(a["data"]).is_global:
+                    return a["data"]
+            except ValueError:
+                pass
+    sys.exit(f"{target}: публичный IPv4 не найден (возможно внутренняя DNS-запись). Запрос отклонён")
+
 def key(name):
     v = os.getenv(name)
     if not v:

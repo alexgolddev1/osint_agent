@@ -3,7 +3,7 @@ FROM mcr.microsoft.com/playwright/python:v1.49.0-noble
 
 WORKDIR /app
 
-# Nmap и системные зависимости
+# Nmap, testssl.sh и системные зависимости
 RUN apt-get update && apt-get install -y --no-install-recommends \
     nmap \
     nmap-common \
@@ -11,6 +11,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     iputils-ping \
     dnsutils \
     traceroute \
+    testssl.sh \
+    openssl \
+    bsdmainutils \
     && rm -rf /var/lib/apt/lists/*
 
 # Python-зависимости

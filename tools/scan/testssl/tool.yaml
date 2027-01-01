@@ -1,0 +1,19 @@
+site: https://testssl.sh/
+note: >-
+  Активный аудит TLS/SSL через testssl.sh. Обращается к цели напрямую — запускайте только по
+  своим системам или с письменного разрешения. Цель резолвится в публичный IP (dns.google),
+  соединение прибивается к нему (--ip), внутренние адреса отклоняются.
+functions:
+  - name: tls_audit
+    input: host
+    timeout: 400
+    mode_default: vulns
+    description: >-
+      Аудит TLS/SSL цели через testssl.sh: известные уязвимости (heartbleed, ROBOT, POODLE…),
+      версии протоколов, сертификат сервера. Запускай только по прямой просьбе проверить TLS/SSL.
+      Выбери режим в поле mode.
+    modes:
+      - {name: vulns, description: "известные уязвимости TLS: heartbleed, POODLE, ROBOT, CCS и др."}
+      - {name: full, description: "полный аудит: протоколы, шифры, сертификат, уязвимости (дольше)"}
+      - {name: protocols, description: "поддерживаемые версии протоколов SSL/TLS"}
+      - {name: certificate, description: "сертификат сервера и его параметры"}

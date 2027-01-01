@@ -497,5 +497,22 @@ class T(unittest.TestCase):
                           {"known_exploited": True, "vendor": "Apache", "product": "Log4j2", "date_added": "2021-12-10", "ransomware": "Known"})])
         self.assertIn("эксплуатируется в реальных атаках", f)
 
+    def test_testssl_parse_and_integration(self):
+        m = self.load("scan/testssl")
+        data = [
+            {"id": "heartbleed", "severity": "CRITICAL", "finding": "vulnerable", "cve": "CVE-2014-0160"},
+            {"id": "TLS1", "severity": "LOW", "finding": "offered"},
+            {"id": "overall_grade", "severity": "OK", "finding": "A"},
+        ]
+        r = m.parse("site.test", "1.2.3.4", "vulns", data)
+        self.assertEqual(r["resolved_ip"], "1.2.3.4")
+        self.assertEqual(r["findings"][0]["severity"], "CRITICAL")  # отсортировано по тяжести
+        self.assertIn("CVE-2014-0160", r["cves"])
+        self.assertNotIn("overall_grade", [f["id"] for f in r["findings"]])  # severity OK отброшен
+        calls = [("tls_audit", {"host": "site.test"}, r)]
+        self.assertIn("CVE-2014-0160", agent.collect_cves(calls))
+        self.assertIn("аудит TLS нашёл проблемы", " ".join(agent.signals(calls)))
+        self.assertIn("heartbleed", agent.facts(calls))
+
 if __name__ == "__main__":
     unittest.main()

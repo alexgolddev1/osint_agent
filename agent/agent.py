@@ -189,6 +189,8 @@ def collect_cves(calls):
             continue
         if n == "shodan_internetdb":
             found += [x for x in (r.get("vulns") or []) if isinstance(x, str)]
+        if n == "tls_audit":
+            found += [x for x in (r.get("cves") or []) if isinstance(x, str)]
         if n == "nmap":
             for h in r.get("hosts", [r]):
                 blobs = [fd.get("output", "") for p in h.get("ports", []) for fd in p.get("findings", [])]
@@ -318,6 +320,10 @@ def signals(calls):
             found.append(f"{v}: критическая уязвимость, CVSS {r['cvss']} ({r.get('severity', '')})")
         if n == "cve_vulners" and r.get("has_exploit"):
             found.append(f"{v}: для уязвимости есть публичный эксплойт (Vulners)")
+        if n == "tls_audit":
+            severe = [f for f in r.get("findings", []) if f["severity"] in ("HIGH", "CRITICAL")]
+            if severe:
+                found.append(f"{v}: аудит TLS нашёл проблемы: " + join([f"{f['id']} ({f['severity']})" for f in severe], 6))
         if n == "shodan_internetdb":
             if r.get("vulns_total"):
                 found.append(f"{v}: Shodan указывает {r['vulns_total']} возможных уязвимостей (не подтверждены)")
@@ -417,6 +423,11 @@ def facts(calls):
             lines.append(f"- **{v} (OSV):** {join(r.get('aliases', []), 5)}; пакеты: {join(r.get('affected_packages', []), 8)}; {r.get('summary', '')[:300]}")
         elif n == "cve_vulners":
             lines.append(f"- **{v} (Vulners):** CVSS {r.get('cvss', '?')}; эксплойт: {'есть' if r.get('has_exploit') else 'не найден'}{'; ' + join(r.get('exploits', []), 5) if r.get('exploits') else ''}")
+        elif n == "tls_audit":
+            sev = "; ".join(f"{k}: {cnt}" for k, cnt in r.get("by_severity", {}).items()) or "значимых находок нет"
+            lines.append(f"- **{v}, аудит TLS ({r.get('scan_mode', '')}):** {sev}")
+            for fd in r.get("findings", [])[:12]:
+                lines.append(f"  - {fd['severity']} {fd['id']}: {fd['finding']}" + (f" [{', '.join(fd['cve'])}]" if fd.get("cve") else ""))
         elif n == "shodan_internetdb":
             lines.append(f"- **{v}, Shodan:** порты {join(r['ports'], 20)}; хосты: {join(r['hostnames'], 8)}; возможные уязвимости: {join(r['vulns'], 10) if r['vulns'] else 'не указаны'}")
         elif n == "nmap":

@@ -527,19 +527,50 @@ def is_consent_yes(text):
         "давай", "начинай", "confirm", "внеси", "да, есть разрешение", "есть разрешение"}
 
 
-def _exploit_hint(ref):
-    """Публичную ссылку на эксплойт из Vulners ('тип:ID') превращаем в указание, чем воспроизводят."""
-    kind, _, rid = ref.partition(":")
-    tool = {"metasploit": f"Metasploit, модуль {rid}", "exploitdb": f"ExploitDB {rid} (searchsploit)",
-            "nuclei": f"nuclei -id {rid.split(':')[-1]}", "githubexploit": "публичный PoC на GitHub",
-            "packetstorm": f"PacketStorm {rid}", "zdt": f"0day.today {rid}"}.get(kind)
-    return tool or f"{kind}:{rid}"
+def _scan_target(calls):
+    """Представительная цель для подстановки в команды: хост (для URL) предпочтительнее IP."""
+    host = ip = None
+    for n, a, r in calls:
+        if not (isinstance(r, dict) and "error" not in r):
+            continue
+        v = next(iter(a.values()), "")
+        if n in ("http_fingerprint", "whatweb", "tls_audit") and not host:
+            host = v
+        if n == "nmap":
+            for h in r.get("hosts", [r]):
+                ip = ip or h.get("ip") or v
+    return host or ip or "<цель>"
+
+
+def _cve_refs(cid, exploits):
+    """Конкретные ссылки на публичные эксплойты вместо общих слов."""
+    refs = []
+    edb = [e.split(":")[-1] for e in exploits if e.startswith("exploitdb:")]
+    refs += [f"ExploitDB: https://www.exploit-db.com/exploits/{i}" for i in edb[:3]]
+    if any(e.startswith("githubexploit:") for e in exploits):
+        refs.append(f"PoC на GitHub: https://github.com/search?q={cid}&type=repositories")
+    if any(e.startswith("nuclei:") for e in exploits):
+        refs.append(f"nuclei-шаблон: https://github.com/projectdiscovery/nuclei-templates/search?q={cid}")
+    return refs
+
+
+def _cve_commands(cid, target, exploits):
+    """Готовые к запуску команды проверки/PoC с подставленной целью. Тул их не выполняет — запускает оператор."""
+    short = cid.replace("CVE-", "")
+    cmds = [f"searchsploit {cid}", f"nuclei -id {cid} -u https://{target}    # неразрушающая проверка, если есть шаблон"]
+    for i in [e.split(":")[-1] for e in exploits if e.startswith("exploitdb:")][:3]:
+        cmds.append(f"searchsploit -x {i}    # посмотреть эксплойт ExploitDB {i}")
+    if any(e.startswith("metasploit:") for e in exploits):
+        cmds.append(f'msfconsole -q -x "search cve:{short}; info"    # модуль найти, изучить и запускать вручную')
+    return cmds
 
 
 def exploit_playbook(calls):
-    """Из ПОДТВЕРЖДЁННЫХ находок собирает набор инструкций: находка → как проверить/воспроизвести (PoC) →
-    воздействие → как закрыть. Ничего не запускает и не эксплуатирует — применение за оператором.
-    Ссылается на стандартные публичные инструменты, не пишет новый боевой код. Гейт авторизации — в write_report."""
+    """Из ПОДТВЕРЖДЁННЫХ находок собирает набор инструкций с готовыми к запуску командами: находка →
+    команды проверки/PoC (цель уже подставлена) → воздействие → как закрыть. Тул ничего не запускает и не
+    эксплуатирует — применение за оператором. Только стандартные публичные инструменты, без нового боевого
+    кода. Гейт авторизации — в write_report."""
+    target = _scan_target(calls)
     cve, tls, net = {}, [], []
     for n, a, r in calls:
         if not (isinstance(r, dict) and "error" not in r):
@@ -565,27 +596,35 @@ def exploit_playbook(calls):
         if d.get("epss"): tags.append(f"EPSS {round(d['epss'] * 100)}%")
         if d.get("kev"): tags.append("активно эксплуатируется (CISA KEV)" + (", ransomware" if d.get("ransom") else ""))
         exps = d.get("exploits") or []
-        poc = ("Публичные эксплойты: " + "; ".join(_exploit_hint(e) for e in exps[:4])) if exps else \
-              "Готовых публичных эксплойтов по базам не найдено — проверка вручную по описанию NVD."
-        items.append(f"**{cid}** — {', '.join(tags) or 'детали в NVD'}\n"
-                     f"  - Проверка/PoC: сверьте версию уязвимой службы с диапазоном из NVD; при совпадении воспроизведите на авторизованной цели: {poc}.\n"
-                     f"  - Воздействие: см. CWE {', '.join(d.get('cwe') or []) or '—'}.\n"
-                     f"  - Починка: обновить службу до версии, где {cid} закрыт, либо применить митигацию вендора.")
+        cmds = "\n".join(_cve_commands(cid, target, exps))
+        refs = _cve_refs(cid, exps)
+        block = (f"**{cid}** — {', '.join(tags) or 'детали в NVD'}\n"
+                 f"  - Команды (проверка/PoC, запускаете вы):\n```bash\n{cmds}\n```\n")
+        if refs:
+            block += "  - Ссылки: " + "; ".join(refs) + "\n"
+        block += (f"  - Воздействие: CWE {', '.join(d.get('cwe') or []) or '—'}.\n"
+                  f"  - Починка: обновить службу до версии, где {cid} закрыт, либо применить митигацию вендора.")
+        items.append(block)
     for host, f in tls[:6]:
-        items.append(f"**TLS: {f.get('id')}** на {host} ({f.get('severity')})\n"
-                     f"  - Проверка/PoC: `testssl --severity HIGH {host}` или `openssl s_client`; {f.get('finding', '')[:120]}\n"
+        items.append(f"**TLS: {f.get('id')}** на {host} ({f.get('severity')}) — {f.get('finding', '')[:100]}\n"
+                     f"  - Команды (запускаете вы):\n```bash\n"
+                     f"testssl --severity HIGH {host}\n"
+                     f"openssl s_client -connect {host}:443\n```\n"
                      f"  - Воздействие: перехват/даунгрейд зашифрованного трафика.\n"
                      f"  - Починка: отключить слабый протокол/шифр, оставить TLS 1.2+ с современными наборами.")
     for label, x in net[:8]:
+        port = str(x.get("port") or "").split("/")[0]
         items.append(f"**Сеть: {x.get('script')}** на {label} (порт {x.get('port') or 'host'})\n"
-                     f"  - Проверка/PoC: повторите `nmap --script {x.get('script')} -p {x.get('port') or ''} {label}`; сопоставьте с CVE выше.\n"
+                     f"  - Команды (запускаете вы):\n```bash\n"
+                     f"nmap --script {x.get('script')}{' -p ' + port if port else ''} {label}\n```\n"
                      f"  - Воздействие: зависит от службы; см. вывод скрипта.\n"
                      f"  - Починка: ограничьте доступ к службе и обновите её.")
     if not items:
         return ""
-    return ("## План проверки и эксплуатации (применение — за оператором)\n"
-            "> Инструкции по ПОДТВЕРЖДЁННЫМ находкам. Тул их НЕ выполняет. Запускайте только на цели, "
-            "на тестирование которой у вас есть письменное разрешение.\n\n" + "\n\n".join(items))
+    return (f"## План проверки и эксплуатации по цели {target} (применение — за оператором)\n"
+            "> Готовые команды по ПОДТВЕРЖДЁННЫМ находкам. Тул их НЕ выполняет — копируете и запускаете вы, "
+            "только на цели с письменным разрешением. Сверяйте версию службы перед запуском (часть находок — "
+            "признаки по версии, возможны ложные срабатывания).\n\n" + "\n\n".join(items))
 
 
 def write_report(question, calls, broad, chat=chat):

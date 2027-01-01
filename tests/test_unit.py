@@ -363,21 +363,26 @@ class T(unittest.TestCase):
         ]
         pb = agent.exploit_playbook(calls)
         self.assertIn("CVE-2021-44228", pb)
-        self.assertIn("Metasploit", pb)         # публичный эксплойт превращён в указание инструмента
-        self.assertIn("ROBOT", pb)              # TLS-находка попала в план
-        self.assertIn("Починка", pb)            # у каждой записи есть remediation
+        self.assertIn("```bash", pb)                    # готовый блок команд
+        self.assertIn("searchsploit CVE-2021-44228", pb)
+        self.assertIn("nuclei -id CVE-2021-44228 -u https://a.com", pb)  # цель подставлена
+        self.assertIn("msfconsole -q -x", pb)           # публичный эксплойт → команда поиска модуля
+        self.assertIn("testssl --severity HIGH a.com", pb)  # TLS-находка → команда
+        self.assertIn("ROBOT", pb)
+        self.assertIn("Починка", pb)                    # у каждой записи есть remediation
         fake = lambda messages, **k: {"content": "## Кратко\nтест\n## Выводы\n- тест"}
         q = "взломай a.com"
-        with unittest.mock.patch.dict(os.environ, {"AUTHORIZED_TARGETS": ""}, clear=False):
+        nodb = unittest.mock.patch.object(agent, "AUTH_DB", Path(tempfile.mkdtemp()) / "none.txt")
+        with nodb, unittest.mock.patch.dict(os.environ, {"AUTHORIZED_TARGETS": ""}, clear=False):
             blocked = agent.write_report(q, calls, broad=True, chat=fake)
         self.assertIn("План эксплуатации — не выдан", blocked)   # гейт: без авторизации раздел закрыт
-        self.assertNotIn("Metasploit", blocked)
-        with unittest.mock.patch.dict(os.environ, {"AUTHORIZED_TARGETS": "a.com"}, clear=False):
+        self.assertNotIn("```bash", blocked)                     # никаких команд в закрытом варианте
+        with nodb, unittest.mock.patch.dict(os.environ, {"AUTHORIZED_TARGETS": "a.com"}, clear=False):
             allowed = agent.write_report(q, calls, broad=True, chat=fake)
         self.assertIn("План проверки и эксплуатации", allowed)   # авторизовано — раздел выдан
-        self.assertIn("Metasploit", allowed)
+        self.assertIn("msfconsole -q -x", allowed)
         # без активного намерения раздел не появляется даже при авторизации
-        with unittest.mock.patch.dict(os.environ, {"AUTHORIZED_TARGETS": "a.com"}, clear=False):
+        with nodb, unittest.mock.patch.dict(os.environ, {"AUTHORIZED_TARGETS": "a.com"}, clear=False):
             passive = agent.write_report("сделай отчёт по a.com", calls, broad=True, chat=fake)
         self.assertNotIn("План проверки и эксплуатации", passive)
 

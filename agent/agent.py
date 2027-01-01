@@ -485,6 +485,73 @@ def unproven(text, calls):
     """Ни один источник не доказывает безопасность, поэтому такие слова модели не пропускаем."""
     return re.findall(r"(?<!не )\bбезопас(?:ен|на|но|ны)\b", text.lower()) if any(n.startswith("vt_") or n == "shodan_internetdb" for n, _, _ in calls) else []
 
+def authorized_scope():
+    """Цели, на которые у оператора ЕСТЬ письменное разрешение (AUTHORIZED_TARGETS в .env).
+    Пусто — раздел эксплуатации не выдаётся (безопасный дефолт)."""
+    return {x.strip().lower() for x in re.split(r"[\s,;]+", os.getenv("AUTHORIZED_TARGETS", "")) if x.strip()}
+
+
+def _exploit_hint(ref):
+    """Публичную ссылку на эксплойт из Vulners ('тип:ID') превращаем в указание, чем воспроизводят."""
+    kind, _, rid = ref.partition(":")
+    tool = {"metasploit": f"Metasploit, модуль {rid}", "exploitdb": f"ExploitDB {rid} (searchsploit)",
+            "nuclei": f"nuclei -id {rid.split(':')[-1]}", "githubexploit": "публичный PoC на GitHub",
+            "packetstorm": f"PacketStorm {rid}", "zdt": f"0day.today {rid}"}.get(kind)
+    return tool or f"{kind}:{rid}"
+
+
+def exploit_playbook(calls):
+    """Из ПОДТВЕРЖДЁННЫХ находок собирает набор инструкций: находка → как проверить/воспроизвести (PoC) →
+    воздействие → как закрыть. Ничего не запускает и не эксплуатирует — применение за оператором.
+    Ссылается на стандартные публичные инструменты, не пишет новый боевой код. Гейт авторизации — в write_report."""
+    cve, tls, net = {}, [], []
+    for n, a, r in calls:
+        if not (isinstance(r, dict) and "error" not in r):
+            continue
+        v = next(iter(a.values()), "")
+        if n == "cve_lookup":
+            d = cve.setdefault(v.upper(), {}); d["cvss"] = r.get("cvss"); d["severity"] = r.get("severity"); d["cwe"] = r.get("cwe") or []
+        elif n == "cve_exploited" and r.get("known_exploited"):
+            d = cve.setdefault(v.upper(), {}); d["kev"] = True; d["ransom"] = r.get("ransomware") == "Known"
+        elif n == "cve_epss" and isinstance(r.get("epss"), (int, float)):
+            cve.setdefault(v.upper(), {})["epss"] = r["epss"]
+        elif n == "cve_vulners":
+            d = cve.setdefault(v.upper(), {}); d["exploits"] = r.get("exploits") or []; d["cvss"] = d.get("cvss") or r.get("cvss")
+        elif n == "tls_audit":
+            tls += [(v, f) for f in r.get("findings", []) if f.get("severity") in ("HIGH", "CRITICAL")]
+        elif n == "nmap":
+            for h in r.get("hosts", [r]):
+                net += [(h.get("ip") or v, x) for x in h.get("vulns", [])]
+    items = []
+    for cid, d in sorted(cve.items(), key=lambda kv: -(kv[1].get("cvss") or 0)):
+        tags = []
+        if d.get("cvss"): tags.append(f"CVSS {d['cvss']} {d.get('severity', '')}".strip())
+        if d.get("epss"): tags.append(f"EPSS {round(d['epss'] * 100)}%")
+        if d.get("kev"): tags.append("активно эксплуатируется (CISA KEV)" + (", ransomware" if d.get("ransom") else ""))
+        exps = d.get("exploits") or []
+        poc = ("Публичные эксплойты: " + "; ".join(_exploit_hint(e) for e in exps[:4])) if exps else \
+              "Готовых публичных эксплойтов по базам не найдено — проверка вручную по описанию NVD."
+        items.append(f"**{cid}** — {', '.join(tags) or 'детали в NVD'}\n"
+                     f"  - Проверка/PoC: сверьте версию уязвимой службы с диапазоном из NVD; при совпадении воспроизведите на авторизованной цели: {poc}.\n"
+                     f"  - Воздействие: см. CWE {', '.join(d.get('cwe') or []) or '—'}.\n"
+                     f"  - Починка: обновить службу до версии, где {cid} закрыт, либо применить митигацию вендора.")
+    for host, f in tls[:6]:
+        items.append(f"**TLS: {f.get('id')}** на {host} ({f.get('severity')})\n"
+                     f"  - Проверка/PoC: `testssl --severity HIGH {host}` или `openssl s_client`; {f.get('finding', '')[:120]}\n"
+                     f"  - Воздействие: перехват/даунгрейд зашифрованного трафика.\n"
+                     f"  - Починка: отключить слабый протокол/шифр, оставить TLS 1.2+ с современными наборами.")
+    for label, x in net[:8]:
+        items.append(f"**Сеть: {x.get('script')}** на {label} (порт {x.get('port') or 'host'})\n"
+                     f"  - Проверка/PoC: повторите `nmap --script {x.get('script')} -p {x.get('port') or ''} {label}`; сопоставьте с CVE выше.\n"
+                     f"  - Воздействие: зависит от службы; см. вывод скрипта.\n"
+                     f"  - Починка: ограничьте доступ к службе и обновите её.")
+    if not items:
+        return ""
+    return ("## План проверки и эксплуатации (применение — за оператором)\n"
+            "> Инструкции по ПОДТВЕРЖДЁННЫМ находкам. Тул их НЕ выполняет. Запускайте только на цели, "
+            "на тестирование которой у вас есть письменное разрешение.\n\n" + "\n\n".join(items))
+
+
 def write_report(question, calls, broad, chat=chat):
     if not broad and all("error" in r for _, _, r in calls):
         return "Ответить не удалось:\n" + "\n".join(f"- {n} {' '.join(map(str, a.values()))}: {r['error']}" for n, a, r in calls)
@@ -517,6 +584,20 @@ def write_report(question, calls, broad, chat=chat):
         text += ("\n\n## Сигналы\n" + ("\n".join("- " + m for m in marks) or "Не обнаружены по проверенным признакам.")
                  + "\n\n## Данные\n" + facts(calls)
                  + "\n\n## Что не удалось проверить\n" + ("\n".join(failed) or "Все запланированные проверки выполнены."))
+        if wants_active(question):  # раздел эксплуатации — только по активному запросу и только по авторизованным целям
+            goals = targets(question)
+            scope = authorized_scope()
+            unauth = {g for g in goals if not any(g == s or g.endswith("." + s) for s in scope)}
+            pb = exploit_playbook(calls)
+            if not pb:
+                pass  # нечего эксплуатировать — раздел не нужен
+            elif unauth:
+                text += ("\n\n## План эксплуатации — не выдан\n"
+                         f"Цель(и) {', '.join(sorted(unauth))} не в списке авторизованных. Инструкции по эксплуатации "
+                         "выдаются только при подтверждённом разрешении: добавьте цель в AUTHORIZED_TARGETS в .env "
+                         "(этим вы подтверждаете письменное право на тестирование).")
+            else:
+                text += "\n\n" + pb
     return text
 
 def checks(calls):

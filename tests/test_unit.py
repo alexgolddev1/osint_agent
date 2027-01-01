@@ -354,6 +354,33 @@ class T(unittest.TestCase):
         self.assertFalse([s for s in seen if s[0] == "nmap"])                  # без намерения — никакого активного скана
         self.assertFalse([s for s in seen if s[0] in ("http_fingerprint", "whatweb", "tls_audit")])
 
+    def test_exploit_playbook_and_authorization_gate(self):
+        calls = [
+            ("cve_lookup", {"cve": "CVE-2021-44228"}, {"cvss": 10.0, "severity": "CRITICAL", "cwe": ["CWE-917"]}),
+            ("cve_exploited", {"cve": "CVE-2021-44228"}, {"known_exploited": True, "ransomware": "Known"}),
+            ("cve_vulners", {"cve": "CVE-2021-44228"}, {"has_exploit": True, "exploits": ["metasploit:MSF:EXPLOIT-X", "exploitdb:EDB-ID:50590"]}),
+            ("tls_audit", {"host": "a.com"}, {"findings": [{"id": "ROBOT", "severity": "HIGH", "finding": "vulnerable"}]}),
+        ]
+        pb = agent.exploit_playbook(calls)
+        self.assertIn("CVE-2021-44228", pb)
+        self.assertIn("Metasploit", pb)         # публичный эксплойт превращён в указание инструмента
+        self.assertIn("ROBOT", pb)              # TLS-находка попала в план
+        self.assertIn("Починка", pb)            # у каждой записи есть remediation
+        fake = lambda messages, **k: {"content": "## Кратко\nтест\n## Выводы\n- тест"}
+        q = "взломай a.com"
+        with unittest.mock.patch.dict(os.environ, {"AUTHORIZED_TARGETS": ""}, clear=False):
+            blocked = agent.write_report(q, calls, broad=True, chat=fake)
+        self.assertIn("План эксплуатации — не выдан", blocked)   # гейт: без авторизации раздел закрыт
+        self.assertNotIn("Metasploit", blocked)
+        with unittest.mock.patch.dict(os.environ, {"AUTHORIZED_TARGETS": "a.com"}, clear=False):
+            allowed = agent.write_report(q, calls, broad=True, chat=fake)
+        self.assertIn("План проверки и эксплуатации", allowed)   # авторизовано — раздел выдан
+        self.assertIn("Metasploit", allowed)
+        # без активного намерения раздел не появляется даже при авторизации
+        with unittest.mock.patch.dict(os.environ, {"AUTHORIZED_TARGETS": "a.com"}, clear=False):
+            passive = agent.write_report("сделай отчёт по a.com", calls, broad=True, chat=fake)
+        self.assertNotIn("План проверки и эксплуатации", passive)
+
     def test_facts_groups_subdomains(self):
         calls = [
             ("dns", {"domain": "a.com"}, {"A": ["1.2.3.4"], "MX": ["0 m."], "NS": ["ns.a.com"]}),

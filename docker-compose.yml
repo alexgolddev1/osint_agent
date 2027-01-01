@@ -42,6 +42,7 @@ services:
       VIEWDNS_KEY: ${VIEWDNS_KEY:-}
       VIRUSTOTAL_KEY: ${VIRUSTOTAL_KEY:-}
       VULNERS_KEY: ${VULNERS_KEY:-}
+      AUTHORIZED_TARGETS: ${AUTHORIZED_TARGETS:-}  # цели с письменным разрешением: только для них выдаётся план эксплуатации
     volumes:
       - agent_cache:/app/cache
       - ./reports:/app/reports

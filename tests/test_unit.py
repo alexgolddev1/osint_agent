@@ -622,12 +622,17 @@ class T(unittest.TestCase):
             {"id": "heartbleed", "severity": "CRITICAL", "finding": "vulnerable", "cve": "CVE-2014-0160"},
             {"id": "TLS1", "severity": "LOW", "finding": "offered"},
             {"id": "overall_grade", "severity": "OK", "finding": "A"},
+            {"id": "ROBOT", "severity": "OK", "finding": "not vulnerable, OK", "cve": "CVE-2017-17382"},
         ]
         r = m.parse("site.test", "1.2.3.4", "vulns", data)
         self.assertEqual(r["resolved_ip"], "1.2.3.4")
         self.assertEqual(r["findings"][0]["severity"], "CRITICAL")  # отсортировано по тяжести
         self.assertIn("CVE-2014-0160", r["cves"])
         self.assertNotIn("overall_grade", [f["id"] for f in r["findings"]])  # severity OK отброшен
+        # CVE из проверки с результатом «not vulnerable» (severity OK) НЕ попадает в cves —
+        # иначе неуязвимая цель оказалась бы в плане эксплуатации (ложное срабатывание).
+        self.assertNotIn("CVE-2017-17382", r["cves"])
+        self.assertNotIn("CVE-2017-17382", agent.collect_cves([("tls_audit", {"host": "site.test"}, r)]))
         calls = [("tls_audit", {"host": "site.test"}, r)]
         self.assertIn("CVE-2014-0160", agent.collect_cves(calls))
         self.assertIn("аудит TLS нашёл проблемы", " ".join(agent.signals(calls)))

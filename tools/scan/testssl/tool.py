@@ -40,8 +40,11 @@ def parse(host, ip, mode, data):
         sev = (item.get("severity") or "").upper()
         text = str(item.get("finding") or "")
         hits = CVE_RE.findall(str(item.get("cve") or "") + " " + text)
-        cves += hits
+        # CVE берём ТОЛЬКО из реально помеченных находок (LOW+). testssl пишет номер CVE в каждую
+        # проверку, в т.ч. с результатом «not vulnerable/OK» — иначе цель, которой уязвимость НЕ
+        # подвержена, попала бы в план эксплуатации как подтверждённая находка (ложное срабатывание).
         if sev in SEVERE:
+            cves += hits
             findings.append({"id": item.get("id", ""), "severity": sev,
                              "finding": text[:300], "cve": list(dict.fromkeys(h.upper() for h in hits))[:4]})
     by_severity = {}

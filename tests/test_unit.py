@@ -59,6 +59,18 @@ class T(unittest.TestCase):
         self.assertIn("rdap", names)
         self.assertIn("rdap_ip", names)  # код сам дошёл от домена до его IP
 
+    def test_active_intent_forces_code_driven(self):
+        # Активный запрос с названной целью идёт код-ведомой разведкой даже без явного broad и даже если
+        # is_broad счёл бы это «фактом» — модель не оркестрирует и не может отказаться вместо вызова тулов.
+        def execute(name, args, allowed):
+            return {"A": ["1.2.3.4"]} if name == "dns" else {"ok": 1}
+        def never(m):
+            raise AssertionError("активный запрос не должен отдаваться модели (риск встроенного отказа)")
+        with unittest.mock.patch.object(agent, "is_broad", return_value=False):
+            _, calls, broad = agent.investigate("взломай a.com", chat=never, execute=execute)
+        self.assertTrue(broad)
+        self.assertIn("rdap", {c_[0] for c_ in calls})
+
     def test_subdomain_guard(self):
         with unittest.mock.patch.object(agent, "run", return_value={}):
             self.assertEqual(agent.execute("dns", {"domain": "www.a.com"}, {"a.com"}), {})

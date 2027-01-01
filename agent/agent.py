@@ -228,7 +228,10 @@ def investigate(question, history=(), log=None, chat=chat, execute=execute, broa
     allowed = Allowed(targets(said))
     allowed.text = said.lower()
     if broad is None:
-        broad = bool(goals) and is_broad(question)
+        # Активная задача с названной целью (скан/аудит/взлом/атака) — всегда код-ведомая разведка:
+        # решение действовать принимает код, а не модель, поэтому встроенный в веса Qwen3 отказ
+        # («я не могу выполнять атаки») не может просочиться в ответ вместо вызова инструментов.
+        broad = bool(goals) and (wants_active(said) or is_broad(question))
     calls = []
     if broad:  # расследование ведёт код: детерминированно, в рамках лимитов (модель не дёргает VT по каждому поддомену)
         recon(goals, calls, allowed, active=wants_active(said), log=log, execute=execute)

@@ -7,6 +7,7 @@
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -14,6 +15,14 @@ import tempfile
 from common import client as c
 
 TIMEOUT = 380
+
+
+def _binary():
+    """Имя бинарника зависит от дистрибутива: Debian/Ubuntu ставят `testssl`, upstream — `testssl.sh`."""
+    for name in ("testssl", "testssl.sh"):
+        if shutil.which(name):
+            return name
+    return None
 MODES = {"vulns": ["-U"], "full": [], "protocols": ["-p"], "certificate": ["-S"]}
 SEVERE = {"LOW", "MEDIUM", "HIGH", "CRITICAL", "WARN"}
 ORDER = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3, "WARN": 4}
@@ -50,17 +59,20 @@ def audit(mode, target):
         sys.exit(f"неизвестный режим: {mode}")
     host = c.host(target)
     ip = c.resolve_public(host)
+    binary = _binary()
+    if not binary:
+        sys.exit("testssl не установлен в контейнере")
     fd, path = tempfile.mkstemp(suffix=".json")
     os.close(fd)
     try:
-        args = ["testssl.sh", "--quiet", "--color", "0", "--warnings", "off",
+        args = [binary, "--quiet", "--color", "0", "--warnings", "off",
                 "--jsonfile", path, "--ip", ip, *MODES[mode], f"{host}:443"]
         try:
             subprocess.run(args, capture_output=True, text=True, timeout=TIMEOUT)
         except subprocess.TimeoutExpired:
             sys.exit("превышено время аудита testssl")
         except FileNotFoundError:
-            sys.exit("testssl.sh не установлен в контейнере")
+            sys.exit("testssl не установлен в контейнере")
         try:
             with open(path, encoding="utf-8") as f:
                 data = json.load(f)

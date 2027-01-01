@@ -36,7 +36,7 @@ def probe(target):
     host = c.host(target)
     c.resolve_public(host)  # guard: отклонить внутренний адрес (httpx сам резолвит через -r)
     args = ["httpx", "-silent", "-json", "-no-color", "-title", "-tech-detect",
-            "-status-code", "-web-server", "-content-type", "-location", "-a",
+            "-status-code", "-web-server", "-content-type", "-location",
             "-follow-host-redirects", "-timeout", "15", "-r", RESOLVERS, "-u", host]
     try:
         out = subprocess.run(args, capture_output=True, text=True, timeout=TIMEOUT)

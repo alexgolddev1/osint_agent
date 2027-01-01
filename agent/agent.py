@@ -17,6 +17,7 @@ MAX_IPS = 10  # сколько публичных IP области провер
 MAX_NMAP = 6  # сколько хостов активно сканировать
 MAX_PROBE = 10  # сколько поддоменов бегло открыть (какое приложение там крутится)
 MAX_CVES = 6  # сколько найденных CVE прогнать по базам уязвимостей
+MAX_WEB = 4  # сколько веб-хостов активно фингерпринтить (whatweb/httpx) в активном режиме
 CVE_RE = re.compile(r"CVE-\d{4}-\d{4,}", re.I)
 # при этих словах в запросе разведка включает активный nmap; иначе остаётся пассивной
 ACTIVE_WORDS = ("скан", "просканир", "уязвим", "аудит", "audit", "nmap", "порт", "port", "cve", "пентест", "pentest", "vuln", "exploit",
@@ -175,7 +176,20 @@ def recon(goals, calls, allowed, active, log=None, execute=execute):
         if scan_ips and len(calls) < MAX_CALLS:  # уязвимости — на основном IP
             calls.append(("nmap", {"host": scan_ips[0], "mode": "vulns"},
                           execute("nmap", {"host": scan_ips[0], "mode": "vulns"}, allowed)))
-    # 5. найденные CVE (из nmap и Shodan) прогоняем по базам уязвимостей: реальна ли дыра, эксплуатируется ли
+        # 4b. веб-аудит хостов с DNS A-записью: там, где nmap отфильтрован, HTTP-инструменты всё равно
+        # отвечают. Только read-only фингерпринт; sqli_audit/resilience_check в авто-режим НЕ попадают —
+        # они интрузивные и запускаются моделью адресно.
+        web_hosts = []
+        for n, a, r in calls:
+            if n == "dns" and isinstance(r, dict) and r.get("A"):
+                h = next(iter(a.values()), "")
+                if h and h not in web_hosts:
+                    web_hosts.append(h)
+        web_hosts = web_hosts[:MAX_WEB]
+        wave([(t, h) for h in web_hosts for t in ("http_fingerprint", "whatweb")], workers=3)
+        if web_hosts:  # tls_audit медленный (до ~6 мин) — только основной хост
+            wave([("tls_audit", web_hosts[0])], workers=1)
+    # 5. найденные CVE (из nmap, Shodan и tls_audit) прогоняем по базам уязвимостей: реальна ли дыра, эксплуатируется ли
     cves = collect_cves(calls)[:MAX_CVES]
     for vtool in ("cve_lookup", "cve_exploited", "cve_epss", "cve_vulners"):
         if vtool in enabled_now:

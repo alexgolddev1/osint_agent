@@ -341,10 +341,15 @@ class T(unittest.TestCase):
         self.assertIn(("nmap", "5.6.7.8", "ports"), seen)
         self.assertIn(("nmap", "1.2.3.4", "vulns"), seen)  # уязвимости на основном IP
         self.assertEqual(len([s for s in seen if s[0] == "nmap" and s[2] == "ports"]), 2)  # один скан на IP, без дублей
+        self.assertIn(("http_fingerprint", "a.com", None), seen)  # веб-фингерпринт хостов с A-записью
+        self.assertIn(("whatweb", "a.com", None), seen)
+        self.assertIn(("tls_audit", "a.com", None), seen)         # TLS-аудит основного хоста
+        self.assertFalse([s for s in seen if s[0] in ("sqli_audit", "resilience_check")])  # интрузивные — НЕ в авто-режиме
         seen.clear()
         agent.recon({"a.com"}, [("crtsh", {"domain": "a.com"}, {"names": ["x.a.com"], "total": 1, "source": "crt.sh"})],
                     agent.Allowed({"a.com"}), active=False, execute=fake)
         self.assertFalse([s for s in seen if s[0] == "nmap"])  # без намерения сканировать nmap не запускается
+        self.assertFalse([s for s in seen if s[0] in ("http_fingerprint", "whatweb", "tls_audit")])  # и веб-аудита тоже нет
 
     def test_facts_groups_subdomains(self):
         calls = [

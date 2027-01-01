@@ -423,6 +423,12 @@ def facts(calls):
             lines.append(f"- **{v} (OSV):** {join(r.get('aliases', []), 5)}; пакеты: {join(r.get('affected_packages', []), 8)}; {r.get('summary', '')[:300]}")
         elif n == "cve_vulners":
             lines.append(f"- **{v} (Vulners):** CVSS {r.get('cvss', '?')}; эксплойт: {'есть' if r.get('has_exploit') else 'не найден'}{'; ' + join(r.get('exploits', []), 5) if r.get('exploits') else ''}")
+        elif n == "http_fingerprint":
+            for res in r.get("results", [])[:4]:
+                lines.append(f"- **{v}, httpx:** {res.get('status', '')} {res.get('webserver') or ''}; "
+                             f"{res.get('title') or 'без заголовка'}; технологии: {join(res.get('tech', []), 15)}")
+        elif n == "whatweb":
+            lines.append(f"- **{v}, WhatWeb:** HTTP {r.get('http_status', '')}; технологии: {join(r.get('technologies', []), 20)}")
         elif n == "tls_audit":
             sev = "; ".join(f"{k}: {cnt}" for k, cnt in r.get("by_severity", {}).items()) or "значимых находок нет"
             lines.append(f"- **{v}, аудит TLS ({r.get('scan_mode', '')}):** {sev}")

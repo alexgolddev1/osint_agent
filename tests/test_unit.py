@@ -514,5 +514,23 @@ class T(unittest.TestCase):
         self.assertIn("аудит TLS нашёл проблемы", " ".join(agent.signals(calls)))
         self.assertIn("heartbleed", agent.facts(calls))
 
+    def test_http_fingerprint_parse(self):
+        hx = self.load("scan/httpx")
+        r = hx.parse("site.test", [
+            '{"url":"https://site.test","status_code":200,"title":"Home","webserver":"nginx","tech":["WordPress","PHP"],"a":["1.2.3.4"]}',
+            'not json',
+        ])
+        self.assertEqual(r["results"][0]["webserver"], "nginx")
+        self.assertIn("WordPress", r["results"][0]["tech"])
+        self.assertEqual(r["results"][0]["ip"], "1.2.3.4")
+        self.assertIn("httpx", agent.facts([("http_fingerprint", {"host": "site.test"}, r)]))
+
+        ww = self.load("scan/whatweb")
+        w = ww.parse("site.test", [{"http_status": 200, "plugins": {
+            "WordPress": {"version": ["6.4"]}, "nginx": {"version": []}, "PHP": {"version": ["8.1"]}}}])
+        self.assertEqual(w["http_status"], 200)
+        self.assertIn("WordPress 6.4", w["technologies"])
+        self.assertIn("WhatWeb", agent.facts([("whatweb", {"host": "site.test"}, w)]))
+
 if __name__ == "__main__":
     unittest.main()

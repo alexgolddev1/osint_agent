@@ -14,7 +14,17 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     testssl.sh \
     openssl \
     bsdmainutils \
+    whatweb \
+    curl \
+    unzip \
     && rm -rf /var/lib/apt/lists/*
+
+# httpx (ProjectDiscovery) — скачивается при сборке, пин версии
+RUN curl -sSL https://github.com/projectdiscovery/httpx/releases/download/v1.6.9/httpx_1.6.9_linux_amd64.zip -o /tmp/httpx.zip \
+    && unzip -o /tmp/httpx.zip httpx -d /usr/local/bin \
+    && chmod +x /usr/local/bin/httpx \
+    && rm /tmp/httpx.zip \
+    && httpx -version
 
 # Python-зависимости
 COPY agent/requirements.txt .

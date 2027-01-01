@@ -1,33 +1,82 @@
 """Vulners: сводка по CVE и наличие публичных эксплойтов. Включается, когда задан VULNERS_KEY.
 
-Без ключа инструмент отключён (как ipinfo/viewdns). Парсер защитный: структура ответа Vulners
-может меняться, поэтому все поля читаются через .get и отсутствие данных не роняет инструмент.
+С октября 2025 Vulners принимает ключ только в заголовке X-Api-Key, а запрос по id — это POST
+на /api/v3/search/id с телом {"id": ..., "fields": [...]}. Данные об эксплойтах лежат не в
+отдельных документах, а в enchantments.dependencies.references (list из {type, idList}); реальный
+CVSS — в metrics.*.cvssNN.baseScore, т.к. нормализованное поле cvss у документа CVELIST пустое.
+Парсер защитный и вынесен в parse() для офлайн-тестов.
 """
 import sys
 
 from common import client as c
 
-API = "https://vulners.com/api/v3/search/id/"
-EXPLOIT_TYPES = {"exploitdb", "metasploit", "packetstorm", "zdt", "githubexploit", "saint", "canvas"}
+API = "https://vulners.com/api/v3/search/id"
+FIELDS = ["id", "type", "title", "description", "href", "cvss", "cvss3", "cvss4",
+          "metrics", "epss", "enchantments", "references"]
+EXPLOIT_TYPES = {"exploitdb", "metasploit", "packetstorm", "packetstormnews", "zdt", "githubexploit",
+                 "saint", "canvas", "nuclei", "seebug", "exploitpack", "d2", "kitploit",
+                 "kittysploit", "sploithound", "exploithub"}
+
+
+def best_cvss(doc):
+    """Берём наибольший baseScore среди нормализованных полей и metrics (NVD/CISA-ADP/CNA)."""
+    for k in ("cvss4", "cvss3", "cvss"):
+        v = (doc.get(k) or {}).get("score")
+        if isinstance(v, (int, float)) and v > 0:
+            return v
+    best = 0.0
+    for group in (doc.get("metrics") or {}).values():
+        if not isinstance(group, dict):
+            continue
+        for mv in group.values():
+            if isinstance(mv, dict) and isinstance(mv.get("baseScore"), (int, float)):
+                best = max(best, mv["baseScore"])
+    return best or None
+
+
+def exploit_refs(doc):
+    """Из enchantments.dependencies.references собираем эксплойты как 'тип:ID'."""
+    deps = (doc.get("enchantments") or {}).get("dependencies") or {}
+    out = []
+    for r in deps.get("references") or []:
+        if isinstance(r, dict) and r.get("type") in EXPLOIT_TYPES:
+            for i in (r.get("idList") or []):
+                if i:
+                    out.append(f"{r['type']}:{i}")
+    return out
+
+
+def parse(cve, doc):
+    ench = doc.get("enchantments") or {}
+    epss_list = doc.get("epss") or []
+    epss = epss_list[0].get("epss") if epss_list and isinstance(epss_list, list) else None
+    exploits = exploit_refs(doc)
+    sources = sorted({e.split(":", 1)[0] for e in exploits})
+    return {
+        "cve": cve, "source": "Vulners",
+        "title": doc.get("title"),
+        "cvss": best_cvss(doc),
+        "ai_score": (ench.get("score") or {}).get("value"),
+        "epss": epss,
+        "description": (doc.get("description") or "")[:500],
+        "has_exploit": bool(exploits),
+        "exploit_count": len(exploits),
+        "exploit_sources": sources,
+        "exploits": exploits[:10],
+        "href": doc.get("href"),
+    }
 
 
 def lookup(cve):
     key = c.key("VULNERS_KEY")
-    data = c.get(c.url(API, id=cve, references="true", apiKey=key), timeout=30)
+    data = c.post(API, {"id": cve, "fields": FIELDS}, headers={"X-Api-Key": key})
+    if data.get("result") != "OK":
+        sys.exit(f"Vulners вернул ошибку: {str(data.get('data') or data)[:200]}")
     documents = ((data.get("data") or {}).get("documents")) or {}
-    doc = documents.get(cve) or next(iter(documents.values()), {})
-    exploits = [d for d in documents.values()
-                if d.get("bulletinFamily") == "exploit" or d.get("type") in EXPLOIT_TYPES]
-    enchant = (doc.get("enchantments") or {}).get("exploitation") or {}
-    return {
-        "cve": cve, "source": "Vulners", "title": doc.get("title"),
-        "cvss": (doc.get("cvss") or {}).get("score"),
-        "description": (doc.get("description") or "")[:500],
-        "has_exploit": bool(exploits) or bool(enchant.get("wildExploited") or enchant.get("pocExploited")),
-        "exploits": [e.get("id") for e in exploits if e.get("id")][:8],
-        "href": doc.get("href"),
-        "references": [r for r in (doc.get("references") or []) if isinstance(r, str)][:6],
-    }
+    doc = documents.get(f"CVELIST:{cve}") or documents.get(cve) or next(iter(documents.values()), {})
+    if not doc:
+        sys.exit(f"{cve} не найден в Vulners")
+    return parse(cve, doc)
 
 
 def main(cve):

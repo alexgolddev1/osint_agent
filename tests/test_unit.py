@@ -474,6 +474,20 @@ class T(unittest.TestCase):
                                          "severity": [{"score": "CVSS:3.1/x"}], "references": [{"url": "https://a"}]})
         self.assertIn("GHSA-jfh8-c2jp-5v3q", osv["aliases"])
         self.assertIn("log4j-core", osv["affected_packages"])
+        # Vulners: парсер реального формата (CVSS в metrics, эксплойты в enchantments.dependencies)
+        vul = self.load("vuln/vulners").parse("CVE-2021-44228", {
+            "title": "Log4Shell", "description": "RCE", "href": "https://cve.org/x",
+            "cvss": {"score": 0.0}, "epss": [{"epss": 0.99999}],
+            "metrics": {"adp": {"cvss31": {"baseScore": 10.0}}, "cna": {"cvss31": {"baseScore": 9.0}}},
+            "enchantments": {"score": {"value": 9.1}, "dependencies": {"references": [
+                {"type": "metasploit", "idList": ["MSF:EXPLOIT-X"]},
+                {"type": "exploitdb", "idList": ["EDB-ID:50590"]},
+                {"type": "redhat", "idList": ["RHSA-1"]}]}}})
+        self.assertEqual(vul["cvss"], 10.0)           # берём максимум из metrics
+        self.assertEqual(vul["ai_score"], 9.1)
+        self.assertTrue(vul["has_exploit"])
+        self.assertEqual(vul["exploit_count"], 2)     # redhat не считается эксплойтом
+        self.assertEqual(vul["exploit_sources"], ["exploitdb", "metasploit"])
 
     def test_cve_autonomy_and_guard(self):
         with unittest.mock.patch.object(agent, "run", return_value={"cve": "CVE-2021-44228", "source": "NVD", "cvss": 10.0}):

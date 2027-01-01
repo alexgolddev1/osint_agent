@@ -91,6 +91,29 @@ def get(address, headers=None, timeout=30, before=None):
     tmp.replace(path)
     return data
 
+def post(address, body, headers=None, timeout=30, before=None):
+    """POST JSON с кэшем на 24ч. Ключ кэша учитывает тело запроса; заголовки (в т.ч. ключи API)
+    в ключ и в кэш не попадают. Возвращает разобранный JSON."""
+    CACHE.mkdir(parents=True, exist_ok=True)
+    raw = json.dumps(body, sort_keys=True, ensure_ascii=False)
+    path = CACHE / (hashlib.sha256((address + "\n" + raw).encode()).hexdigest() + ".json")
+    if path.exists() and time.time() - path.stat().st_mtime < CACHE_TTL:
+        return json.loads(path.read_text(encoding="utf-8"))
+    if before:
+        before()
+    req = urllib.request.Request(address, data=raw.encode("utf-8"), method="POST",
+                                 headers={"User-Agent": "osint-toolkit/0.1",
+                                          "Content-Type": "application/json", **(headers or {})})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            data = json.load(r)
+    except Exception as e:
+        sys.exit(f"Ошибка запроса: {type(e).__name__} {getattr(e, 'code', '')}".strip())
+    tmp = path.with_suffix(f".{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(path)
+    return data
+
 def out(data):
     print(json.dumps(data, ensure_ascii=False, indent=2))
 

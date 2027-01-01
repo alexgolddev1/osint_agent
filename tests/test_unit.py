@@ -356,7 +356,7 @@ class T(unittest.TestCase):
 
     def test_exploit_playbook_and_authorization_gate(self):
         calls = [
-            ("cve_lookup", {"cve": "CVE-2021-44228"}, {"cvss": 10.0, "severity": "CRITICAL", "cwe": ["CWE-917"]}),
+            ("cve_lookup", {"cve": "CVE-2021-44228"}, {"cvss": 10.0, "severity": "CRITICAL", "cwe": ["CWE-917"], "description": "Apache Log4j2 JNDI RCE"}),
             ("cve_exploited", {"cve": "CVE-2021-44228"}, {"known_exploited": True, "ransomware": "Known"}),
             ("cve_vulners", {"cve": "CVE-2021-44228"}, {"has_exploit": True, "exploits": ["metasploit:MSF:EXPLOIT-X", "exploitdb:EDB-ID:50590"]}),
             ("tls_audit", {"host": "a.com"}, {"findings": [{"id": "ROBOT", "severity": "HIGH", "finding": "vulnerable"}]}),
@@ -366,6 +366,7 @@ class T(unittest.TestCase):
         self.assertIn("```bash", pb)                    # готовый блок команд
         self.assertIn("searchsploit CVE-2021-44228", pb)
         self.assertIn("nuclei -id CVE-2021-44228 -u https://a.com", pb)  # цель подставлена
+        self.assertIn("Что это: Apache Log4j2 JNDI RCE", pb)  # краткое описание CVE
         self.assertIn("msfconsole -q -x", pb)           # публичный эксплойт → команда поиска модуля
         self.assertIn("testssl --severity HIGH a.com", pb)  # TLS-находка → команда
         self.assertIn("ROBOT", pb)

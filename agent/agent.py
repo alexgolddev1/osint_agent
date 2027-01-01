@@ -578,12 +578,14 @@ def exploit_playbook(calls):
         v = next(iter(a.values()), "")
         if n == "cve_lookup":
             d = cve.setdefault(v.upper(), {}); d["cvss"] = r.get("cvss"); d["severity"] = r.get("severity"); d["cwe"] = r.get("cwe") or []
+            d["desc"] = d.get("desc") or (r.get("description") or "")
         elif n == "cve_exploited" and r.get("known_exploited"):
             d = cve.setdefault(v.upper(), {}); d["kev"] = True; d["ransom"] = r.get("ransomware") == "Known"
         elif n == "cve_epss" and isinstance(r.get("epss"), (int, float)):
             cve.setdefault(v.upper(), {})["epss"] = r["epss"]
         elif n == "cve_vulners":
             d = cve.setdefault(v.upper(), {}); d["exploits"] = r.get("exploits") or []; d["cvss"] = d.get("cvss") or r.get("cvss")
+            d["desc"] = d.get("desc") or (r.get("description") or r.get("title") or "")
         elif n == "tls_audit":
             tls += [(v, f) for f in r.get("findings", []) if f.get("severity") in ("HIGH", "CRITICAL")]
         elif n == "nmap":
@@ -598,8 +600,11 @@ def exploit_playbook(calls):
         exps = d.get("exploits") or []
         cmds = "\n".join(_cve_commands(cid, target, exps))
         refs = _cve_refs(cid, exps)
-        block = (f"**{cid}** — {', '.join(tags) or 'детали в NVD'}\n"
-                 f"  - Команды (проверка/PoC, запускаете вы):\n```bash\n{cmds}\n```\n")
+        desc = " ".join((d.get("desc") or "").split())
+        block = f"**{cid}** — {', '.join(tags) or 'детали в NVD'}\n"
+        if desc:
+            block += f"  - Что это: {desc[:200]}{'…' if len(desc) > 200 else ''}\n"
+        block += f"  - Команды (проверка/PoC, запускаете вы):\n```bash\n{cmds}\n```\n"
         if refs:
             block += "  - Ссылки: " + "; ".join(refs) + "\n"
         block += (f"  - Воздействие: CWE {', '.join(d.get('cwe') or []) or '—'}.\n"

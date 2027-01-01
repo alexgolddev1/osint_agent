@@ -19,7 +19,8 @@ MAX_PROBE = 10  # сколько поддоменов бегло открыть 
 MAX_CVES = 6  # сколько найденных CVE прогнать по базам уязвимостей
 CVE_RE = re.compile(r"CVE-\d{4}-\d{4,}", re.I)
 # при этих словах в запросе разведка включает активный nmap; иначе остаётся пассивной
-ACTIVE_WORDS = ("скан", "просканир", "уязвим", "аудит", "audit", "nmap", "порт", "port", "cve", "пентест", "pentest", "vuln", "exploit")
+ACTIVE_WORDS = ("скан", "просканир", "уязвим", "аудит", "audit", "nmap", "порт", "port", "cve", "пентест", "pentest", "vuln", "exploit",
+                "взлом", "атак", "hack", "хак", "штурм", "проник")
 REPORTS = Path(os.getenv("REPORTS_DIR", "reports"))
 
 class Allowed(set):

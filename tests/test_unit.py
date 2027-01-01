@@ -318,6 +318,8 @@ class T(unittest.TestCase):
     def test_recon_autonomy(self):
         self.assertTrue(agent.wants_active("просканируй порты a.com"))
         self.assertTrue(agent.wants_active("проверь a.com на уязвимости"))
+        self.assertTrue(agent.wants_active("Взломай a.com"))      # намерение атаки включает активный режим
+        self.assertTrue(agent.wants_active("атакуй a.com"))
         self.assertFalse(agent.wants_active("сделай отчёт по a.com"))
         goals = {"a.com"}
         calls = [

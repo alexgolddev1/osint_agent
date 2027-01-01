@@ -381,6 +381,41 @@ class T(unittest.TestCase):
             passive = agent.write_report("сделай отчёт по a.com", calls, broad=True, chat=fake)
         self.assertNotIn("План проверки и эксплуатации", passive)
 
+    def test_active_consent_gate(self):
+        with unittest.mock.patch.dict(os.environ, {"AUTHORIZED_TARGETS": ""}, clear=False), \
+             unittest.mock.patch.object(agent, "AUTH_DB", Path(tempfile.mkdtemp()) / "auth.txt"):
+            ran = []
+            with unittest.mock.patch.object(agent, "investigate",
+                    lambda q, h=(), log=None, **k: (ran.append(q) or ("", [("nmap", {"host": "1.1.1.1"}, {"ok": 1})], True))), \
+                 unittest.mock.patch.object(agent, "write_report", lambda q, c, b, **k: "ОТЧЁТ"), \
+                 unittest.mock.patch.object(agent, "save", lambda *a, **k: None):
+                # Шаг 1: активный запрос по неподтверждённой цели → спрашивает согласие, ничего не запускает.
+                text, calls, _ = agent.ask("Взломай testphp.vulnweb.com", history=[])
+                self.assertIn(agent.CONSENT_SENTINEL, text)
+                self.assertEqual(calls, [])
+                self.assertEqual(ran, [])
+                self.assertFalse(agent.in_scope("testphp.vulnweb.com", agent.authorized_scope()))
+                # Шаг 2: «да» с историей нашего вопроса → заносит в базу и ведёт ИСХОДНУЮ задачу.
+                hist = [{"role": "user", "content": "Взломай testphp.vulnweb.com"}, {"role": "assistant", "content": text}]
+                _, calls2, _ = agent.ask("да", history=hist)
+                self.assertTrue(calls2)                                              # работа пошла
+                self.assertEqual(ran, ["Взломай testphp.vulnweb.com"])               # именно исходная цель
+                self.assertIn("testphp.vulnweb.com", agent.authorized_scope())       # записано в локальную базу
+                self.assertIn("testphp.vulnweb.com", agent.AUTH_DB.read_text(encoding="utf-8"))
+                # «да» без нашего запроса в истории — НЕ авторизует и не трактуется как цель.
+                ran.clear()
+                agent.ask("да", history=[])
+                self.assertEqual(ran, ["да"])
+                # Пассивный запрос гейт не трогает.
+                ran.clear()
+                agent.ask("сделай отчёт по example.org", history=[])
+                self.assertEqual(ran, ["сделай отчёт по example.org"])
+                # Повторный активный запрос по уже подтверждённой цели идёт без переспроса.
+                ran.clear()
+                _, calls3, _ = agent.ask("просканируй testphp.vulnweb.com на уязвимости", history=[])
+                self.assertTrue(calls3)
+                self.assertEqual(ran, ["просканируй testphp.vulnweb.com на уязвимости"])
+
     def test_facts_groups_subdomains(self):
         calls = [
             ("dns", {"domain": "a.com"}, {"A": ["1.2.3.4"], "MX": ["0 m."], "NS": ["ns.a.com"]}),

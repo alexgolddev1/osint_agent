@@ -485,10 +485,46 @@ def unproven(text, calls):
     """Ни один источник не доказывает безопасность, поэтому такие слова модели не пропускаем."""
     return re.findall(r"(?<!не )\bбезопас(?:ен|на|но|ны)\b", text.lower()) if any(n.startswith("vt_") or n == "shodan_internetdb" for n, _, _ in calls) else []
 
+AUTH_DB = Path(os.getenv("AUTHORIZED_DB", "reports/authorized_targets.txt"))  # в примонтированной папке → переживает перезапуск
+CONSENT_SENTINEL = "🔒 Подтверждение цели"
+
+
 def authorized_scope():
-    """Цели, на которые у оператора ЕСТЬ письменное разрешение (AUTHORIZED_TARGETS в .env).
-    Пусто — раздел эксплуатации не выдаётся (безопасный дефолт)."""
-    return {x.strip().lower() for x in re.split(r"[\s,;]+", os.getenv("AUTHORIZED_TARGETS", "")) if x.strip()}
+    """Цели, на которые оператор подтвердил письменное разрешение: локальная база (AUTH_DB) плюс, как
+    предзасев, AUTHORIZED_TARGETS из .env. Пусто — активные запросы требуют подтверждения, план
+    эксплуатации не выдаётся (безопасный дефолт)."""
+    scope = {x.strip().lower() for x in re.split(r"[\s,;]+", os.getenv("AUTHORIZED_TARGETS", "")) if x.strip()}
+    try:
+        for line in AUTH_DB.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if line and not line.startswith("#"):
+                scope.add(line.split()[0].lower())
+    except OSError:
+        pass
+    return scope
+
+
+def in_scope(target, scope):
+    t = target.lower()
+    return any(t == s or t.endswith("." + s) for s in scope)
+
+
+def authorize(goals):
+    """Записывает подтверждённые цели в локальную базу разрешённых. Возвращает реально добавленные."""
+    have = authorized_scope()
+    new = [g.lower() for g in goals if not in_scope(g, have)]
+    if new:
+        AUTH_DB.parent.mkdir(parents=True, exist_ok=True)
+        with open(AUTH_DB, "a", encoding="utf-8") as f:
+            for g in new:
+                f.write(f"{g}\t# подтверждено оператором {time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime())}\n")
+    return new
+
+
+def is_consent_yes(text):
+    return text.strip().lower().rstrip("!.") in {
+        "да", "yes", "y", "ок", "ok", "подтверждаю", "подтверждаю разрешение", "согласен", "согласна",
+        "давай", "начинай", "confirm", "внеси", "да, есть разрешение", "есть разрешение"}
 
 
 def _exploit_hint(ref):
@@ -585,9 +621,8 @@ def write_report(question, calls, broad, chat=chat):
                  + "\n\n## Данные\n" + facts(calls)
                  + "\n\n## Что не удалось проверить\n" + ("\n".join(failed) or "Все запланированные проверки выполнены."))
         if wants_active(question):  # раздел эксплуатации — только по активному запросу и только по авторизованным целям
-            goals = targets(question)
             scope = authorized_scope()
-            unauth = {g for g in goals if not any(g == s or g.endswith("." + s) for s in scope)}
+            unauth = {g for g in targets(question) if not in_scope(g, scope)}
             pb = exploit_playbook(calls)
             if not pb:
                 pass  # нечего эксплуатировать — раздел не нужен
@@ -622,7 +657,27 @@ def save(question, text, calls):
     return path
 
 def ask(question, history=(), log=None):
-    """Запрос → инструменты → отчёт. Возвращает текст, вызовы и путь к файлу."""
+    """Запрос → инструменты → отчёт. Возвращает текст, вызовы и путь к файлу.
+
+    Активную проверку (скан/аудит/взлом/атака) не начинаем, пока цель не подтверждена: сначала
+    переспрашиваем оператора, по «да» заносим цель в локальную базу разрешённых и лишь потом работаем."""
+    prev_assistant = next((m["content"] for m in reversed(history) if m.get("role") == "assistant"), "")
+    if is_consent_yes(question) and CONSENT_SENTINEL in prev_assistant:
+        # Шаг 2: оператор подтвердил ранее названную цель — заносим в базу и ведём ИСХОДНУЮ задачу.
+        prev_user = next((m["content"] for m in reversed(history) if m.get("role") == "user"), "")
+        added = authorize({g for g in targets(prev_user) if not in_scope(g, authorized_scope())})
+        if log:
+            log(f"→ цель внесена в локальную базу разрешённых: {', '.join(added) or '—'}")
+        question = prev_user
+    elif targets(question) and wants_active(question):
+        # Шаг 1: активный запрос по неподтверждённой цели — не начинаем, сначала спрашиваем согласие.
+        unauth = sorted(g for g in targets(question) if not in_scope(g, authorized_scope()))
+        if unauth:
+            return (f"{CONSENT_SENTINEL}\n\nВы запросили активную проверку цели: **{', '.join(unauth)}**.\n\n"
+                    "Это активные обращения к цели (скан/аудит/эксплуатация). Подтвердите, что у вас есть "
+                    "**письменное разрешение** на её тестирование.\n\n"
+                    "— Ответьте «да» — я внесу цель в локальную базу разрешённых и начну.\n"
+                    "— Любой другой ответ — отмена, активная проверка не запускается.", [], None)
     text, calls, broad = investigate(question, history, log)
     if not calls:
         return text, calls, None

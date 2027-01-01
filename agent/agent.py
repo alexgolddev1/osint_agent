@@ -196,7 +196,7 @@ def recon(goals, calls, allowed, active, log=None, execute=execute):
             wave([("tls_audit", web_hosts[0])], workers=1)
     # 5. найденные CVE (из nmap, Shodan и tls_audit) прогоняем по базам уязвимостей: реальна ли дыра, эксплуатируется ли
     cves = collect_cves(calls)[:MAX_CVES]
-    for vtool in ("cve_lookup", "cve_exploited", "cve_epss", "cve_vulners"):
+    for vtool in ("cve_lookup", "cve_exploited", "cve_epss", "cve_osv", "cve_vulners"):
         if vtool in enabled_now:
             wave([(vtool, cve) for cve in cves], workers=3)
 
@@ -565,11 +565,25 @@ def _cve_commands(cid, target, exploits):
     return cmds
 
 
-def exploit_playbook(calls):
+def translate_ru(text, chat=chat):
+    """Короткий технический перевод описания CVE на русский моделью. При сбое возвращает оригинал."""
+    text = (text or "").strip()
+    if not text or not re.search(r"[A-Za-z]", text):  # пусто или уже без латиницы — не трогаем
+        return text
+    try:
+        msg = chat([{"role": "user", "content":
+                     "Переведи на русский кратко и технически точно. Верни только перевод, без кавычек и пояснений:\n"
+                     + text[:400]}], tools=False, options={"temperature": 0})
+        return (msg.get("content") or "").strip() or text
+    except Exception:
+        return text
+
+
+def exploit_playbook(calls, translate=None):
     """Из ПОДТВЕРЖДЁННЫХ находок собирает набор инструкций с готовыми к запуску командами: находка →
     команды проверки/PoC (цель уже подставлена) → воздействие → как закрыть. Тул ничего не запускает и не
     эксплуатирует — применение за оператором. Только стандартные публичные инструменты, без нового боевого
-    кода. Гейт авторизации — в write_report."""
+    кода. Гейт авторизации — в write_report. translate (если задан) переводит описание CVE на русский."""
     target = _scan_target(calls)
     cve, tls, net = {}, [], []
     for n, a, r in calls:
@@ -586,6 +600,9 @@ def exploit_playbook(calls):
         elif n == "cve_vulners":
             d = cve.setdefault(v.upper(), {}); d["exploits"] = r.get("exploits") or []; d["cvss"] = d.get("cvss") or r.get("cvss")
             d["desc"] = d.get("desc") or (r.get("description") or r.get("title") or "")
+        elif n == "cve_osv":
+            d = cve.setdefault(v.upper(), {}); d["packages"] = r.get("affected_packages") or []; d["ecosystems"] = r.get("ecosystems") or []
+            d["desc"] = d.get("desc") or (r.get("summary") or "")
         elif n == "tls_audit":
             tls += [(v, f) for f in r.get("findings", []) if f.get("severity") in ("HIGH", "CRITICAL")]
         elif n == "nmap":
@@ -600,10 +617,15 @@ def exploit_playbook(calls):
         exps = d.get("exploits") or []
         cmds = "\n".join(_cve_commands(cid, target, exps))
         refs = _cve_refs(cid, exps)
-        desc = " ".join((d.get("desc") or "").split())
+        desc = " ".join((d.get("desc") or "").split())[:300]
+        if desc and translate:
+            desc = translate(desc)
+        where = d.get("packages") or []
         block = f"**{cid}** — {', '.join(tags) or 'детали в NVD'}\n"
         if desc:
-            block += f"  - Что это: {desc[:200]}{'…' if len(desc) > 200 else ''}\n"
+            block += f"  - Что это: {desc[:220]}{'…' if len(desc) > 220 else ''}\n"
+        if where:
+            block += f"  - Где/компонент: {join(where, 6)}" + (f" (экосистемы: {join(d.get('ecosystems'), 4)})" if d.get("ecosystems") else "") + "\n"
         block += f"  - Команды (проверка/PoC, запускаете вы):\n```bash\n{cmds}\n```\n"
         if refs:
             block += "  - Ссылки: " + "; ".join(refs) + "\n"
@@ -667,7 +689,7 @@ def write_report(question, calls, broad, chat=chat):
         if wants_active(question):  # раздел эксплуатации — только по активному запросу и только по авторизованным целям
             scope = authorized_scope()
             unauth = {g for g in targets(question) if not in_scope(g, scope)}
-            pb = exploit_playbook(calls)
+            pb = exploit_playbook(calls, translate=lambda t: translate_ru(t, chat=chat))
             if not pb:
                 pass  # нечего эксплуатировать — раздел не нужен
             elif unauth:

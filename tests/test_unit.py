@@ -385,6 +385,17 @@ class T(unittest.TestCase):
         self.assertIn("testssl --severity HIGH a.com", pb)  # TLS-находка → команда
         self.assertIn("ROBOT", pb)
         self.assertIn("Починка", pb)                    # у каждой записи есть remediation
+        self.assertIn("Воздействие: CWE-917", pb)       # CWE без двойного префикса
+        self.assertNotIn("CWE CWE-917", pb)
+        # Запасная подстановка цели: нет веб/nmap-вызовов → берём домен из rdap, а не заглушку <цель>
+        fb = agent.exploit_playbook([
+            ("rdap", {"domain": "demo.testfire.net"}, {"registrar": ["x"]}),
+            ("cve_lookup", {"cve": "CVE-2007-6750"}, {"cvss": 5.0, "severity": "MEDIUM", "cwe": ["CWE-399"], "description": "Slowloris DoS"}),
+        ])
+        self.assertIn("nuclei -id CVE-2007-6750 -u https://demo.testfire.net", fb)
+        self.assertNotIn("<цель>", fb)
+        self.assertIn("Воздействие: CWE-399", fb)
+        self.assertNotIn("CWE CWE-399", fb)
         ru = agent.exploit_playbook(calls, translate=lambda t: "РУ: " + t)  # перевод описания
         self.assertIn("Что это: РУ: Apache Log4j2 JNDI RCE", ru)
         fake = lambda messages, **k: {"content": "## Кратко\nтест\n## Выводы\n- тест"}

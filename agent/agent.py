@@ -434,7 +434,7 @@ def facts(calls):
                 lines.append(f"- **Описание страницы:** {r['description']}")
             lines.append(f"- **Внешние домены на странице:** {join(r['external_domains'], 25)}")
         elif n == "cve_lookup":
-            lines.append(f"- **{v} (NVD):** CVSS {r.get('cvss', '?')} {r.get('severity', '')}; CWE {join(r.get('cwe', []), 4)}; {r.get('description', '')[:400]}")
+            lines.append(f"- **{v} (NVD):** CVSS {r.get('cvss', '?')} {r.get('severity', '')}; {_cwe((r.get('cwe') or [])[:4])}; {r.get('description', '')[:400]}")
         elif n == "cve_exploited":
             if r.get("known_exploited"):
                 lines.append(f"- **{v} (CISA KEV):** эксплуатируется в реальных атаках; {r.get('vendor', '')} {r.get('product', '')}; добавлен {r.get('date_added', '')}; ransomware: {r.get('ransomware', '')}")
@@ -531,8 +531,10 @@ def is_consent_yes(text):
 
 
 def _scan_target(calls):
-    """Представительная цель для подстановки в команды: хост (для URL) предпочтительнее IP."""
-    host = ip = None
+    """Представительная цель для подстановки в команды: хост (для URL) предпочтительнее IP, а если ни
+    веб-, ни nmap-вызовы не отработали (цель была недоступна), берём любой домен/IP из успешных вызовов —
+    команды всё равно получают реальный адрес, а не заглушку <цель>."""
+    host = ip = other = None
     for n, a, r in calls:
         if not (isinstance(r, dict) and "error" not in r):
             continue
@@ -542,7 +544,15 @@ def _scan_target(calls):
         if n == "nmap":
             for h in r.get("hosts", [r]):
                 ip = ip or h.get("ip") or v
-    return host or ip or "<цель>"
+        if not other and v and "." in v and not CVE_RE.match(v):  # запасной: домен/IP из любого вызова
+            other = v
+    return host or ip or other or "<цель>"
+
+
+def _cwe(vals):
+    """Нормализует номера CWE: 'CWE-399' и '399' → 'CWE-399', без двойного префикса."""
+    out = [f"CWE-{w.strip()}" if not w.strip().upper().startswith("CWE") else w.strip() for w in (vals or []) if str(w).strip()]
+    return ", ".join(dict.fromkeys(out)) or "—"
 
 
 def _cve_refs(cid, exploits):
@@ -632,7 +642,7 @@ def exploit_playbook(calls, translate=None):
         block += f"  - Команды (проверка/PoC, запускаете вы):\n```bash\n{cmds}\n```\n"
         if refs:
             block += "  - Ссылки: " + "; ".join(refs) + "\n"
-        block += (f"  - Воздействие: CWE {', '.join(d.get('cwe') or []) or '—'}.\n"
+        block += (f"  - Воздействие: {_cwe(d.get('cwe'))}.\n"
                   f"  - Починка: обновить службу до версии, где {cid} закрыт, либо применить митигацию вендора.")
         items.append(block)
     for host, f in tls[:6]:

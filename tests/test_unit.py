@@ -353,7 +353,15 @@ class T(unittest.TestCase):
         self.assertTrue(agent.wants_active("проверь a.com на уязвимости"))
         self.assertTrue(agent.wants_active("Взломай a.com"))      # намерение атаки включает активный режим
         self.assertTrue(agent.wants_active("атакуй a.com"))
+        self.assertTrue(agent.wants_active("получи список эксплойтов на http://a.com/"))  # кириллический «эксплойт»
+        self.assertTrue(agent.wants_active("эксплуатация уязвимостей a.com"))
         self.assertFalse(agent.wants_active("сделай отчёт по a.com"))
+        # URL и домен одной цели — одно и то же для области/авторизации (URL не гасит план)
+        self.assertEqual(agent.scope_host("http://demo.testfire.net/"), "demo.testfire.net")
+        self.assertTrue(agent.in_scope("http://demo.testfire.net/", {"demo.testfire.net"}))
+        self.assertTrue(agent.in_scope("https://x.demo.testfire.net/p", {"demo.testfire.net"}))
+        self.assertEqual(agent.unauthorized({"http://demo.testfire.net/", "demo.testfire.net"}, {"demo.testfire.net"}), [])
+        self.assertEqual(agent.unauthorized({"http://evil.com/"}, {"demo.testfire.net"}), ["evil.com"])
         seen = []
         def fake(name, args, allowed):
             v = next(iter(args.values()))

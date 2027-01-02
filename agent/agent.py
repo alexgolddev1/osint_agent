@@ -21,7 +21,7 @@ MAX_WEB = 4  # сколько веб-хостов активно фингерп�
 CVE_RE = re.compile(r"CVE-\d{4}-\d{4,}", re.I)
 # при этих словах в запросе разведка включает активный nmap; иначе остаётся пассивной
 ACTIVE_WORDS = ("скан", "просканир", "уязвим", "аудит", "audit", "nmap", "порт", "port", "cve", "пентест", "pentest", "vuln", "exploit",
-                "взлом", "атак", "hack", "хак", "штурм", "проник")
+                "эксплойт", "эксплоит", "эксплуат", "взлом", "атак", "hack", "хак", "штурм", "проник")
 REPORTS = Path(os.getenv("REPORTS_DIR", "reports"))
 
 class Allowed(set):
@@ -507,15 +507,30 @@ def authorized_scope():
     return scope
 
 
+def scope_host(target):
+    """URL → его хост для проверки области и авторизации. Цель `http://demo.testfire.net/` и домен
+    `demo.testfire.net` — одна и та же цель: сканеры всё равно работают по хосту, поэтому URL-форма не
+    должна считаться отдельной (неавторизованной) целью и гасить план."""
+    t = str(target).strip().lower()
+    if "://" in t:
+        return (urllib.parse.urlsplit(t).hostname or t).rstrip("/")
+    return t
+
+
 def in_scope(target, scope):
-    t = target.lower()
-    return any(t == s or t.endswith("." + s) for s in scope)
+    t = scope_host(target)
+    return any(t == scope_host(s) or t.endswith("." + scope_host(s)) for s in scope)
+
+
+def unauthorized(goals, scope):
+    """Цели вне области — как ХОСТЫ (URL и домен одной цели не задваиваются)."""
+    return sorted({scope_host(g) for g in goals if not in_scope(g, scope)})
 
 
 def authorize(goals):
-    """Записывает подтверждённые цели в локальную базу разрешённых. Возвращает реально добавленные."""
+    """Записывает подтверждённые цели (как хосты) в локальную базу разрешённых. Возвращает добавленные."""
     have = authorized_scope()
-    new = [g.lower() for g in goals if not in_scope(g, have)]
+    new = sorted({scope_host(g) for g in goals if not in_scope(g, have)})
     if new:
         AUTH_DB.parent.mkdir(parents=True, exist_ok=True)
         with open(AUTH_DB, "a", encoding="utf-8") as f:
@@ -709,14 +724,13 @@ def write_report(question, calls, broad, chat=chat):
                  + "\n\n## Данные\n" + facts(calls)
                  + "\n\n## Что не удалось проверить\n" + ("\n".join(failed) or "Все запланированные проверки выполнены."))
         if wants_active(question):  # раздел эксплуатации — только по активному запросу и только по авторизованным целям
-            scope = authorized_scope()
-            unauth = {g for g in targets(question) if not in_scope(g, scope)}
+            unauth = unauthorized(targets(question), authorized_scope())
             pb = exploit_playbook(calls, translate=lambda t: translate_ru(t, chat=chat))
             if not pb:
                 pass  # нечего эксплуатировать — раздел не нужен
             elif unauth:
                 text += ("\n\n## План эксплуатации — не выдан\n"
-                         f"Цель(и) {', '.join(sorted(unauth))} не в списке авторизованных. Инструкции по эксплуатации "
+                         f"Цель(и) {', '.join(unauth)} не в списке авторизованных. Инструкции по эксплуатации "
                          "выдаются только при подтверждённом разрешении: добавьте цель в AUTHORIZED_TARGETS в .env "
                          "(этим вы подтверждаете письменное право на тестирование).")
             else:
@@ -753,13 +767,13 @@ def ask(question, history=(), log=None):
     if is_consent_yes(question) and CONSENT_SENTINEL in prev_assistant:
         # Шаг 2: оператор подтвердил ранее названную цель — заносим в базу и ведём ИСХОДНУЮ задачу.
         prev_user = next((m["content"] for m in reversed(history) if m.get("role") == "user"), "")
-        added = authorize({g for g in targets(prev_user) if not in_scope(g, authorized_scope())})
+        added = authorize(targets(prev_user))
         if log:
             log(f"→ цель внесена в локальную базу разрешённых: {', '.join(added) or '—'}")
         question = prev_user
     elif targets(question) and wants_active(question):
         # Шаг 1: активный запрос по неподтверждённой цели — не начинаем, сначала спрашиваем согласие.
-        unauth = sorted(g for g in targets(question) if not in_scope(g, authorized_scope()))
+        unauth = unauthorized(targets(question), authorized_scope())
         if unauth:
             return (f"{CONSENT_SENTINEL}\n\nВы запросили активную проверку цели: **{', '.join(unauth)}**.\n\n"
                     "Это активные обращения к цели (скан/аудит/эксплуатация). Подтвердите, что у вас есть "

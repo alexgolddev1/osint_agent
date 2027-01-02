@@ -814,11 +814,12 @@ def exploit_playbook(calls, translate=None):
             commands=[f"nmap --script {script}{' -p ' + port if port else ''} {label}"],
             impact=(info[1] if info else "зависит от службы — см. вывод скрипта выше и описание проверки NSE."),
             починка="ограничьте доступ к службе и обновите её."))
+    sqli_items = []
     for url, f in sqli[:8]:
         where = f.get("form") or f"параметр {f.get('param', '?')}"
         dbms = f" ({f['dbms']})" if f.get("dbms") else ""
-        items.append(_finding_block(
-            f"**SQL-инъекция: {where}** на {scope_host(url)} — тест {f.get('test', '')}{dbms}, уверенность {f.get('confidence', '')}",
+        sqli_items.append(_finding_block(
+            f"**{where}** на {scope_host(url)} — тест {f.get('test', '')}{dbms}, уверенность {f.get('confidence', '')}",
             что_это="в параметр/поле формы подставляется SQL — приложение выполняет его как часть запроса к базе.",
             extra=[("Признак", f.get("evidence", "")[:200])],
             commands=["# неразрушающая проверка (sqlmap сам найдёт форму/параметр), без --dump",
@@ -826,12 +827,19 @@ def exploit_playbook(calls, translate=None):
             commands_label="Команды (проверка/PoC, запускаете вы)",
             impact="чтение/изменение базы (учётные записи, персональные данные), обход аутентификации, иногда выполнение команд на сервере.",
             починка="параметризованные запросы (prepared statements), валидация ввода, минимальные права учётки БД."))
-    if not items:
-        return ""
-    return (f"## План проверки и эксплуатации по цели {target} (применение — за оператором)\n"
+    sections = []
+    if sqli_items:  # SQL-инъекция — отдельной секцией, не в общем плане
+        sections.append(
+            f"## SQL-инъекция на {target}\n"
+            "> Подтверждённые признаки инъекции. Проверка/PoC выполняется вручную, только на цели "
+            "с письменным разрешением; без выгрузки данных (sqlmap без --dump).\n\n" + "\n\n".join(sqli_items))
+    if items:
+        sections.append(
+            f"## План проверки и эксплуатации по цели {target} (применение — за оператором)\n"
             "> Готовые команды по ПОДТВЕРЖДЁННЫМ находкам. Тул их НЕ выполняет — копируете и запускаете вы, "
             "только на цели с письменным разрешением. Сверяйте версию службы перед запуском (часть находок — "
             "признаки по версии, возможны ложные срабатывания).\n\n" + "\n\n".join(items))
+    return "\n\n".join(sections)
 
 
 def write_report(question, calls, broad, chat=chat):

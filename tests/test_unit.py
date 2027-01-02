@@ -421,8 +421,13 @@ class T(unittest.TestCase):
         ]
         pb = agent.exploit_playbook(calls)
         self.assertIn("CVE-2021-44228", pb)
-        self.assertIn("SQL-инъекция: POST /register", pb)           # находка формы в плейбуке
+        self.assertIn("## SQL-инъекция на a.com", pb)               # SQLi — ОТДЕЛЬНАЯ секция
+        self.assertIn("POST /register", pb)                         # находка формы в секции SQLi
         self.assertIn('sqlmap -u "https://a.com/" --forms', pb)     # готовая команда, форму ищет сам sqlmap
+        self.assertLess(pb.index("## SQL-инъекция"), pb.index("## План"))  # идёт до общего плана
+        # сетевая NSE-находка http-sql-injection остаётся в ПЛАНЕ (сеть), а не в секции SQLi
+        self.assertLess(pb.index("Сеть: http-sql-injection"), len(pb))
+        self.assertGreater(pb.index("Сеть: http-sql-injection"), pb.index("## План"))
         self.assertIn("Сеть: http-sql-injection", pb)               # NSE-находка без VULNERABLE дошла до плана
         self.assertIn("Сеть: http-csrf", pb)
         self.assertIn("```bash", pb)                    # готовый блок команд

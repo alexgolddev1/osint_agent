@@ -445,10 +445,13 @@ class T(unittest.TestCase):
             allowed = agent.write_report(q, calls, broad=True, chat=fake)
         self.assertIn("План проверки и эксплуатации", allowed)   # авторизовано — раздел выдан
         self.assertIn("msfconsole -q -x", allowed)
+        self.assertIn("## Журнал инструментов", allowed)          # «взломай» → полные логи запусков
+        self.assertIn("| Инструмент | Цель | Результат |", allowed)
         # без активного намерения раздел не появляется даже при авторизации
         with nodb, unittest.mock.patch.dict(os.environ, {"AUTHORIZED_TARGETS": "a.com"}, clear=False):
             passive = agent.write_report("сделай отчёт по a.com", calls, broad=True, chat=fake)
         self.assertNotIn("План проверки и эксплуатации", passive)
+        self.assertNotIn("## Журнал инструментов", passive)       # в пассивном отчёте логи не дублируем
 
     def test_active_consent_gate(self):
         with unittest.mock.patch.dict(os.environ, {"AUTHORIZED_TARGETS": ""}, clear=False), \

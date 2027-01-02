@@ -725,6 +725,7 @@ def write_report(question, calls, broad, chat=chat):
                  + "\n\n## Данные\n" + facts(calls)
                  + "\n\n## Что не удалось проверить\n" + ("\n".join(failed) or "Все запланированные проверки выполнены."))
         if wants_active(question):  # раздел эксплуатации — только по активному запросу и только по авторизованным целям
+            text += "\n\n## Журнал инструментов (все запуски)\n" + checks(calls)  # полные логи: что запускалось и результат
             unauth = unauthorized(targets(question), authorized_scope())
             pb = exploit_playbook(calls, translate=lambda t: translate_ru(t, chat=chat))
             if not pb:

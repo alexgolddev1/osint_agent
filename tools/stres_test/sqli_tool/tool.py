@@ -23,10 +23,18 @@ from common import client as c
 
 REQ_TIMEOUT = 15
 MAX_PARAMS = 8          # не больше стольких параметров/полей проверяем
-MAX_REQUESTS = 150      # жёсткий потолок на весь запуск
-MAX_FORMS = 3           # не больше стольких форм со страницы
+MAX_REQUESTS = 200      # жёсткий потолок на весь запуск (обход + инъекции)
+MAX_FORMS = 5           # не больше стольких форм тестируем
 SLEEP = 3               # секунд для time-based (одна короткая задержка)
 BODY_LIMIT = 200_000    # байт ответа читаем максимум
+MAX_CRAWL = 15          # сколько страниц обходим, чтобы найти формы
+CRAWL_DEPTH = 2         # глубина обхода по ссылкам того же хоста
+# частые пути с формами — засеваем явно, их часто не видно по ссылкам с главной
+SEED_PATHS = ["/login", "/login.jsp", "/login.php", "/login.aspx", "/signin", "/account/login",
+              "/user/login", "/users/sign_in", "/wp-login.php", "/admin", "/admin/login",
+              "/register", "/signup", "/register.jsp", "/account/register", "/search"]
+# формы входа/регистрации/поиска тестируем в первую очередь
+INTERESTING = re.compile(r"login|signin|sign-in|auth|register|signup|sign-up|account|user|search|admin|query|поиск|вход|регистр", re.I)
 COMPARE = 20_000        # символов сравниваем для boolean-blind
 
 # сигнатуры ошибок СУБД в теле ответа
@@ -150,11 +158,12 @@ def inject(params, i, payload):
 # --- разбор HTML-форм ----------------------------------------------------------
 
 class FormParser(HTMLParser):
-    """Собирает формы: action, method и поля (name, value, type). Скрытые поля и submit сохраняем."""
+    """Собирает формы (action, method, поля) и ссылки <a href> — для обхода структуры сайта."""
 
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.forms = []
+        self.links = []
         self._cur = None
 
     def handle_starttag(self, tag, attrs):
@@ -166,6 +175,8 @@ class FormParser(HTMLParser):
             if name:
                 itype = (a.get("type") or ("text" if tag == "input" else tag)).lower()
                 self._cur["fields"].append((name, a.get("value", ""), itype))
+        elif tag == "a" and a.get("href"):
+            self.links.append(a["href"])
 
     def handle_endtag(self, tag):
         if tag == "form" and self._cur is not None:
@@ -173,7 +184,7 @@ class FormParser(HTMLParser):
             self._cur = None
 
 
-def find_forms(text):
+def _parse(text):
     p = FormParser()
     try:
         p.feed(text or "")
@@ -181,15 +192,22 @@ def find_forms(text):
         pass
     if p._cur is not None:          # незакрытый <form> в конце документа
         p.forms.append(p._cur)
-    # убираем дубли полей внутри формы, сохраняя порядок
-    for f in p.forms:
+    for f in p.forms:               # убираем дубли полей внутри формы, сохраняя порядок
         seen, uniq = set(), []
         for name, val, itype in f["fields"]:
             if name not in seen:
                 seen.add(name)
                 uniq.append((name, val, itype))
         f["fields"] = uniq
-    return [f for f in p.forms if f["fields"]][:MAX_FORMS]
+    return p
+
+
+def find_forms(text):
+    return [f for f in _parse(text).forms if f["fields"]]
+
+
+def find_links(text):
+    return _parse(text).links
 
 
 def benign(name, value, itype):
@@ -227,6 +245,49 @@ def resolve_action(action, base_path, host):
         return action
     base_dir = base_path.rsplit("/", 1)[0] if "/" in (base_path or "") else ""
     return (base_dir + "/" + action) if base_dir else "/" + action
+
+
+STATIC_RE = re.compile(r"\.(?:png|jpe?g|gif|svg|ico|css|js|woff2?|ttf|eot|pdf|zip|gz|mp4|webm|webp|avif)(?:$|\?)", re.I)
+
+
+def link_path(href, base_path, host):
+    """href → путь того же хоста (или None): отсекаем чужой хост, якоря, mailto/tel/js и статику."""
+    href = (href or "").strip()
+    if not href or href.startswith(("#", "mailto:", "tel:", "sms:", "javascript:", "data:")):
+        return None
+    p = resolve_action(href, base_path, host)        # None, если хост чужой
+    if not p:
+        return None
+    p = p.split("#")[0]
+    return None if STATIC_RE.search(p) else p
+
+
+def crawl(ip, tls, host, port, start_path):
+    """Лёгкий обход структуры сайта (аналог wget --spider, но по закреплённому публичному IP):
+    BFS по ссылкам того же хоста + засев частых путей с формами. Возвращает [(page_path, form)]."""
+    start = (start_path or "/").split("#")[0]
+    queue = [(start, 0)] + [(p, 1) for p in SEED_PATHS]
+    visited, pages_forms = set(), []
+    while queue and len(visited) < MAX_CRAWL:
+        path, depth = queue.pop(0)
+        key = path.split("?", 1)[0]
+        if key in visited:
+            continue
+        visited.add(key)
+        try:
+            r = fetch(ip, tls, host, path, port=port)
+        except (OSError, ssl.SSLError, http.client.HTTPException, RuntimeError):
+            continue
+        if not r or not r.get("text"):
+            continue
+        for f in find_forms(r["text"]):
+            pages_forms.append((path, f))
+        if depth < CRAWL_DEPTH:
+            for href in find_links(r["text"]):
+                lp = link_path(href, path, host)
+                if lp and lp.split("?", 1)[0] not in visited:
+                    queue.append((lp, depth + 1))
+    return pages_forms
 
 
 # --- тесты поля через обобщённый «отправитель» ---------------------------------
@@ -372,28 +433,50 @@ def run_probes(send, field, base, baseline_rtt, mode, time_templates=TIME_PAYLOA
     return None
 
 
-def audit_forms(mode, ip, tls, host, port, base_path, base_page, notes):
-    """Ищет формы на странице и неразрушающе тестирует их поля (GET и POST)."""
-    forms = find_forms(base_page.get("text", ""))
+def collect_forms(ip, tls, host, port, base_path, base_page, notes):
+    """Формы с исходной страницы + обход структуры сайта. Дедуп по (метод, путь, набор полей);
+    формы входа/регистрации/поиска — первыми."""
+    pages_forms = [(base_path, f) for f in find_forms(base_page.get("text", ""))]
+    try:
+        pages_forms += crawl(ip, tls, host, port, base_path)
+    except RuntimeError:
+        notes.append("достигнут лимит запросов при обходе сайта")
+    uniq, seen = [], set()
+    for page_path, form in pages_forms:
+        action = resolve_action(form["action"], page_path, host)
+        if action is None:                              # форма на чужой хост — вне области
+            continue
+        key = (form["method"], action.split("?", 1)[0], tuple(sorted(n for n, _, _ in form["fields"])))
+        if key in seen:
+            continue
+        seen.add(key)
+        uniq.append((action, form))
+    interesting = lambda item: 0 if INTERESTING.search(item[0] + " " + " ".join(n for n, _, _ in item[1]["fields"])) else 1
+    uniq.sort(key=interesting)
+    return uniq
+
+
+def audit_forms(mode, ip, tls, host, port, base_path, base_page, notes, meta=None):
+    """Находит формы по сайту (обход) и неразрушающе тестирует их поля (GET и POST)."""
+    forms = collect_forms(ip, tls, host, port, base_path, base_page, notes)
+    if meta is not None:
+        meta["forms_found"] = len(forms)
     if not forms:
-        notes.append("форм на странице не найдено — для проверки формы укажите URL страницы с формой")
+        notes.append("форм на сайте не найдено — укажите URL страницы с формой")
         return []
     findings = []
     # в авто-режиме time-тест по формам сокращаем (формы отправляются целиком — бережём бюджет запросов)
     time_templates = TIME_PAYLOADS if mode == "sqli_forms" else TIME_PAYLOADS[:2]
     fields_cap = MAX_PARAMS if mode == "sqli_forms" else 4
 
-    for form in forms:
+    for action_path, form in forms[:MAX_FORMS]:
         method = "POST" if form["method"] == "post" else "GET"
-        action_path = resolve_action(form["action"], base_path, host)
-        if action_path is None:
-            continue                                    # форма на чужой хост — вне области
         dflt = [(n, benign(n, v, t)) for n, v, t in form["fields"]]
         targets = [n for n, v, t in form["fields"] if t not in SKIP_TYPES][:fields_cap]
         if not targets:
             continue
 
-        def make_send(field):
+        def make_send(field, action_path=action_path, method=method, dflt=dflt):
             def send(suffix):
                 pairs = [(k, (v + suffix) if k == field else v) for k, v in dflt]
                 try:
@@ -454,11 +537,12 @@ def audit(mode, url):
 
     findings = []
     notes = []
+    meta = {}
 
     if mode == "sqli_headers_check":
         findings += test_headers(req_headers, base)
     elif mode == "sqli_forms":
-        findings += audit_forms(mode, ip, tls, host, port, path, base, notes)
+        findings += audit_forms(mode, ip, tls, host, port, path, base, notes, meta)
     else:
         # базовый RTT для time-based: медиана нескольких обычных запросов
         rtts = []
@@ -488,7 +572,7 @@ def audit(mode, url):
         # в авто-режиме вдобавок ищем и тестируем формы (в т.ч. POST, например регистрацию)
         if mode == "sqli_scan":
             try:
-                findings += audit_forms(mode, ip, tls, host, port, path, base, notes)
+                findings += audit_forms(mode, ip, tls, host, port, path, base, notes, meta)
             except RuntimeError:
                 notes.append("достигнут лимит запросов, проверка форм остановлена")
 
@@ -500,7 +584,7 @@ def audit(mode, url):
     return {
         "target": url, "resolved_ip": ip, "scheme": parts.scheme, "mode": mode,
         "params_tested": [k for k, _ in params],
-        "forms_found": len(find_forms(base.get("text", ""))) if mode in ("sqli_scan", "sqli_forms") else None,
+        "forms_found": meta.get("forms_found") if mode in ("sqli_scan", "sqli_forms") else None,
         "findings": findings,
         "requests_sent": _count,
         "verdict": verdict,

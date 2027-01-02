@@ -663,6 +663,25 @@ class T(unittest.TestCase):
         self.assertIn("форма приняла инъекцию", byp[0]["evidence"])
         self.assertEqual(byp[0]["confidence"], "высокая")
 
+        # обход сайта: форму логина находим по ССЫЛКЕ с главной (не только на стартовой странице)
+        cr = self.load("stres_test/sqli_tool")
+        cr.resolve = lambda host: "93.184.216.34"
+        home = '<html><a href="/login.jsp">вход</a><a href="https://other.test/x">внешняя</a></html>'
+        login = '<form action="/doLogin" method="post"><input name="uid"><input name="passw" type="password"></form>'
+        self.assertIn("/login.jsp", cr.find_links(home))
+
+        def fake_site(ip, tls, host, path, port=None, method="GET", body=None, headers=None, **kw):
+            p = path.split("?")[0]
+            text = login if p == "/login.jsp" else (home if p in ("/", "") else "")
+            return {"status": 200, "len": len(text), "text": text, "elapsed": 0.1, "server": "x",
+                    "location": "", "set_cookie": ""}
+
+        cr.fetch = fake_site
+        pf = cr.crawl("1.1.1.1", True, "site.test", None, "/")
+        actions = {cr.resolve_action(f["action"], pp, "site.test") for pp, f in pf}
+        self.assertIn("/doLogin", actions)          # форма найдена по ссылке с главной
+        self.assertNotIn(None, actions)             # чужой хост (other.test) в обход не попал
+
     def test_resilience_logic_and_guard(self):
         m = self.load("stres_test/resilience_tool")
         with self.assertRaises(SystemExit):  # внутренний адрес не проверяем

@@ -636,6 +636,33 @@ class T(unittest.TestCase):
                             and f.get("form", "").startswith("POST") for f in rf["findings"]))
         self.assertEqual(rf["verdict"], "вероятна SQL-инъекция")
 
+        # обход входа: проверяем НЕ SQL-ошибку, а что форма ПРИНЯЛА инъекцию (успешный вход).
+        # тавтология ' OR '1'='1 → редирект + сессия; контроль ' OR '1'='2 → обычный «invalid».
+        lg = self.load("stres_test/sqli_tool")
+        lg.resolve = lambda host: "93.184.216.34"
+        login_page = ('<html><form action="/doLogin" method="post">'
+                      '<input name="uid"><input name="passw" type="password">'
+                      '<input type="submit" name="btnSubmit"></form></html>')
+
+        def fake_login(ip, tls, host, path, port=None, method="GET", body=None, headers=None, **kw):
+            import urllib.parse as up
+            probe = up.unquote_plus(body or "")
+            if "'1'='1" in probe:       # успешный вход по тавтологии
+                return {"status": 302, "len": 0, "text": "", "elapsed": 0.1, "server": "x",
+                        "location": "/bank/main.jsp", "set_cookie": "JSESSIONID=ABC; Path=/"}
+            if method == "POST":        # любой другой логин (в т.ч. ' OR '1'='2) — неуспех
+                return {"status": 200, "len": 40, "text": "Login Failed: invalid credentials",
+                        "elapsed": 0.1, "server": "x", "location": "", "set_cookie": ""}
+            return {"status": 200, "len": len(login_page), "text": login_page,  # GET страницы
+                    "elapsed": 0.1, "server": "x", "location": "", "set_cookie": ""}
+
+        lg.fetch = fake_login
+        rl = lg.audit("sqli_forms", "https://site.test/login.jsp")
+        byp = [f for f in rl["findings"] if f["test"] == "auth_bypass"]
+        self.assertTrue(byp, rl["findings"])
+        self.assertIn("форма приняла инъекцию", byp[0]["evidence"])
+        self.assertEqual(byp[0]["confidence"], "высокая")
+
     def test_resilience_logic_and_guard(self):
         m = self.load("stres_test/resilience_tool")
         with self.assertRaises(SystemExit):  # внутренний адрес не проверяем

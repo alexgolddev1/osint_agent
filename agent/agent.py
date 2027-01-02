@@ -555,15 +555,23 @@ def _cwe(vals):
     return ", ".join(dict.fromkeys(out)) or "—"
 
 
+VULNERS_DOC_TYPES = ("githubexploit", "kitploit", "packetstorm", "zdt", "seebug", "exploitpack", "0day", "srcincite")
+
+
 def _cve_refs(cid, exploits):
-    """Конкретные ссылки на публичные эксплойты вместо общих слов."""
+    """Прямые ссылки на КАЖДЫЙ найденный публичный эксплойт (а не общий поиск): ExploitDB — на сам
+    эксплойт, github/kitploit/packetstorm и пр. — на документ Vulners с PoC, плюс сводная страница CVE."""
     refs = []
-    edb = [e.split(":")[-1] for e in exploits if e.startswith("exploitdb:")]
-    refs += [f"ExploitDB: https://www.exploit-db.com/exploits/{i}" for i in edb[:3]]
-    if any(e.startswith("githubexploit:") for e in exploits):
-        refs.append(f"PoC на GitHub: https://github.com/search?q={cid}&type=repositories")
+    for i in [e.split(":", 1)[1].split(":")[-1] for e in exploits if e.startswith("exploitdb:")][:3]:
+        refs.append(f"ExploitDB: https://www.exploit-db.com/exploits/{i}")
+    for e in exploits:
+        t, _, rest = e.partition(":")
+        if t in VULNERS_DOC_TYPES and rest and len(refs) < 8:
+            refs.append(f"{t}: https://vulners.com/{t}/{rest}")  # прямая страница PoC в Vulners
     if any(e.startswith("nuclei:") for e in exploits):
         refs.append(f"nuclei-шаблон: https://github.com/projectdiscovery/nuclei-templates/search?q={cid}")
+    if exploits:  # сводная страница CVE со всеми эксплойтами/ссылками
+        refs.append(f"Все эксплойты (Vulners): https://vulners.com/cve/{cid}")
     return refs
 
 

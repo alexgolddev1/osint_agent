@@ -391,7 +391,7 @@ class T(unittest.TestCase):
         calls = [
             ("cve_lookup", {"cve": "CVE-2021-44228"}, {"cvss": 10.0, "severity": "CRITICAL", "cwe": ["CWE-917"], "description": "Apache Log4j2 JNDI RCE"}),
             ("cve_exploited", {"cve": "CVE-2021-44228"}, {"known_exploited": True, "ransomware": "Known"}),
-            ("cve_vulners", {"cve": "CVE-2021-44228"}, {"has_exploit": True, "exploits": ["metasploit:MSF:EXPLOIT-X", "exploitdb:EDB-ID:50590"]}),
+            ("cve_vulners", {"cve": "CVE-2021-44228"}, {"has_exploit": True, "exploits": ["metasploit:MSF:EXPLOIT-X", "exploitdb:EDB-ID:50590", "githubexploit:ABC-123", "kitploit:KITPLOIT:999"]}),
             ("cve_osv", {"cve": "CVE-2021-44228"}, {"affected_packages": ["org.apache.logging.log4j:log4j-core"], "ecosystems": ["Maven"], "summary": "Log4Shell"}),
             ("tls_audit", {"host": "a.com"}, {"findings": [{"id": "ROBOT", "severity": "HIGH", "finding": "vulnerable"}]}),
         ]
@@ -400,6 +400,10 @@ class T(unittest.TestCase):
         self.assertIn("```bash", pb)                    # готовый блок команд
         self.assertIn("searchsploit CVE-2021-44228", pb)
         self.assertIn("nuclei -id CVE-2021-44228 -u https://a.com", pb)  # цель подставлена
+        self.assertIn("https://www.exploit-db.com/exploits/50590", pb)   # прямая ссылка на ExploitDB
+        self.assertIn("https://vulners.com/githubexploit/ABC-123", pb)   # github-PoC → прямой документ Vulners
+        self.assertIn("https://vulners.com/kitploit/KITPLOIT:999", pb)   # kitploit → прямой документ Vulners
+        self.assertIn("https://vulners.com/cve/CVE-2021-44228", pb)      # сводная страница всех эксплойтов CVE
         self.assertIn("Что это: Apache Log4j2 JNDI RCE", pb)  # краткое описание CVE
         self.assertIn("Где/компонент: org.apache.logging.log4j:log4j-core", pb)  # затронутый компонент из OSV
         self.assertIn("msfconsole -q -x", pb)           # публичный эксплойт → команда поиска модуля

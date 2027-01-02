@@ -353,7 +353,8 @@ class T(unittest.TestCase):
         self.assertTrue(agent.wants_active("проверь a.com на уязвимости"))
         self.assertTrue(agent.wants_active("Взломай a.com"))      # намерение атаки включает активный режим
         self.assertTrue(agent.wants_active("атакуй a.com"))
-        self.assertTrue(agent.wants_active("получи список эксплойтов на http://a.com/"))  # кириллический «эксплойт»
+        self.assertTrue(agent.wants_active("получи список эксплойтов на http://a.com/"))   # через «э»
+        self.assertTrue(agent.wants_active("список експлойтов на сайт http://a.com/"))     # через «е» (раскладка пользователя)
         self.assertTrue(agent.wants_active("эксплуатация уязвимостей a.com"))
         self.assertFalse(agent.wants_active("сделай отчёт по a.com"))
         # URL и домен одной цели — одно и то же для области/авторизации (URL не гасит план)

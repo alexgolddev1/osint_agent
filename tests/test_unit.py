@@ -220,6 +220,11 @@ class T(unittest.TestCase):
         self.assertIn("считают 5", agent.signals([("vt_domain", {"domain": "a.test"}, {**r, "malicious": 5})])[0])
         self.assertEqual(self.vt().parse("hash", "0" * 32, {})["malicious"], 0)
         self.assertNotIn("targeted_brand", self.vt().parse("url", "x", {"attributes": {"targeted_brand": {"S": ""}}}))
+        # url: last_serving_ip_address — to-one связь (data = объект, не список); linked не должен падать
+        u = self.vt().parse("url", "http://a.test/", {"attributes": {"title": "T"},
+            "relationships": {"last_serving_ip_address": {"data": {"type": "ip_address", "id": "9.9.9.9"}}}})
+        self.assertEqual(u["serving_ip"], "9.9.9.9")
+        self.assertEqual(self.vt().linked({"relationships": {"r": {"data": {"id": "1.1.1.1"}}}}, "r"), ["1.1.1.1"])
 
     def test_virustotal_limit(self):
         vt = self.vt()

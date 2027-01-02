@@ -39,7 +39,10 @@ def verdict(a):
             "checked": day(a.get("last_analysis_date")), "reputation": a.get("reputation")}
 
 def linked(data, name):
-    return [x["id"] for x in ((data.get("relationships") or {}).get(name) or {}).get("data") or []]
+    d = ((data.get("relationships") or {}).get(name) or {}).get("data")
+    if isinstance(d, dict):  # to-one связь (напр. last_serving_ip_address) возвращает один объект, не список
+        d = [d]
+    return [x["id"] for x in (d or []) if isinstance(x, dict) and x.get("id")]
 
 def count(data, name):
     """Сколько объектов в связи: meta.count, если есть, иначе длина вернувшейся страницы."""

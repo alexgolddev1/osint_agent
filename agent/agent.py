@@ -332,8 +332,9 @@ def signals(calls):
                 risky = [p["port"] for p in h.get("ports", []) if p.get("risky")]
                 if risky:
                     found.append(f"{label}: открыты потенциально опасные службы: {join(risky)}")
-                if h.get("vulns"):
-                    found.append(f"{label}: nmap отметил уязвимости: {join([x['script'] + ' (' + (x['port'] or 'host') + ')' for x in h['vulns']], 8)}")
+                nv = _nmap_findings(h)
+                if nv:
+                    found.append(f"{label}: nmap отметил находки: {join([x['script'] + ' (' + (x['port'] or 'host') + ')' for x in nv], 8)}")
         if n == "open_page":
             first, last = (urllib.parse.urlsplit(u).hostname for u in (v, r["final_url"]))
             if first.removeprefix("www.") != last.removeprefix("www."):
@@ -354,6 +355,9 @@ def signals(calls):
         if n == "sqli_audit" and r.get("findings"):
             where = join([f.get("form") or f.get("param", "?") for f in r["findings"]], 6)
             found.append(f"{scope_host(v)}: {r.get('verdict', 'признаки SQL-инъекции')} — {where}")
+        if n == "resilience_check" and isinstance(r.get("verdict"), str):
+            if any(w in r["verdict"] for w in ("нет защиты", "подверженность", "подвержен", "держит медленное", "удваивается")):
+                found.append(f"{v}: {r['verdict']}")
         if n == "shodan_internetdb":
             if r.get("vulns_total"):
                 found.append(f"{v}: Shodan указывает {r['vulns_total']} возможных уязвимостей (не подтверждены)")
@@ -485,6 +489,10 @@ def facts(calls):
             for fd in r.get("findings", [])[:10]:
                 where = fd.get("form") or f"параметр {fd.get('param', '?')}"
                 lines.append(f"  - {where}: {fd.get('test', '')}{' ' + fd['dbms'] if fd.get('dbms') else ''} ({fd.get('confidence', '')}) — {fd.get('evidence', '')[:160]}")
+        elif n == "resilience_check":
+            lat = r.get("latency_ms") or {}
+            extra = f"; задержки p50/p95/p99: {lat.get('p50_ms', '?')}/{lat.get('p95_ms', '?')}/{lat.get('p99_ms', '?')} мс" if lat else ""
+            lines.append(f"- **{v}, устойчивость:** {r.get('verdict', 'замер выполнен')}{extra}")
         else:
             lines.append(f"- **{v}, {n}:** {clip(r, 600)}")
     for ips_t, hosts in plain_dns.items():
@@ -685,6 +693,32 @@ def _finding_info(fid):
     return next((v for k, v in FINDING_INFO.items() if k in s), None)
 
 
+# NSE-скрипты, которые находят проблему, но НЕ печатают слово VULNERABLE (http-csrf: «possible CSRF
+# vulnerabilities», http-sql-injection: «Possible sqli», xss-скрипты, http-enum: список путей). Из-за
+# этого они не попадали ни в h["vulns"] (фильтр по VULNERABLE), ни в сигналы, ни в план — отчёт «видел»
+# их только в сырых данных. Собираем их отдельно по id.
+NMAP_VULN_ID = re.compile(r"vuln|csrf|sql-injection|dombased-xss|stored-xss|phpself-xss|-xss|shellshock|"
+                          r"http-enum|http-passwd|backdoor|slowloris|internal-ip-disclosure|config-backup|"
+                          r"http-git|webdav|default-account", re.I)
+
+
+def _nmap_findings(h):
+    """Находки nmap для сигналов/плана: отмеченные VULNERABLE + веб-NSE-находки без слова VULNERABLE."""
+    out, seen = [], set()
+    for x in h.get("vulns", []):
+        if x.get("script") not in seen:
+            seen.add(x.get("script"))
+            out.append(x)
+    sources = [(p.get("port"), fd) for p in h.get("ports", []) for fd in p.get("findings", [])]
+    sources += [(None, fd) for fd in h.get("host_findings", [])]
+    for port, fd in sources:
+        sid = fd.get("id")
+        if sid and sid not in seen and NMAP_VULN_ID.search(sid):
+            seen.add(sid)
+            out.append({"port": port, "script": sid, "output": (fd.get("output") or "")[:500]})
+    return out
+
+
 def exploit_playbook(calls, translate=None):
     """Из ПОДТВЕРЖДЁННЫХ находок собирает набор инструкций с готовыми к запуску командами: находка →
     команды проверки/PoC (цель уже подставлена) → воздействие → как закрыть. Тул ничего не запускает и не
@@ -715,7 +749,7 @@ def exploit_playbook(calls, translate=None):
             tls += [(v, f) for f in r.get("findings", []) if f.get("severity") in ("HIGH", "CRITICAL")]
         elif n == "nmap":
             for h in r.get("hosts", [r]):
-                net += [(h.get("ip") or v, x) for x in h.get("vulns", [])]
+                net += [(h.get("ip") or v, x) for x in _nmap_findings(h)]
     items = []
     for cid, d in sorted(cve.items(), key=lambda kv: -(kv[1].get("cvss") or 0)):
         tags = []

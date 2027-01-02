@@ -412,11 +412,18 @@ class T(unittest.TestCase):
             ("sqli_audit", {"url": "https://a.com/"}, {"verdict": "вероятна SQL-инъекция", "findings": [
                 {"param": "email", "test": "error_based", "dbms": "MySQL", "confidence": "высокая",
                  "evidence": "SQL syntax error", "form": "POST /register"}]}),
+            # веб-находки nmap БЕЗ слова VULNERABLE в выводе — раньше терялись (не доходили до плана)
+            ("nmap", {"host": "1.2.3.4"}, {"hosts": [{"ip": "1.2.3.4", "vulns": [], "host_findings": [], "ports": [
+                {"port": "80/tcp", "findings": [
+                    {"id": "http-sql-injection", "output": "Possible sqli for queries: /search.php?q="},
+                    {"id": "http-csrf", "output": "Found the following possible CSRF vulnerabilities"}]}]}]}),
         ]
         pb = agent.exploit_playbook(calls)
         self.assertIn("CVE-2021-44228", pb)
         self.assertIn("SQL-инъекция: POST /register", pb)           # находка формы в плейбуке
         self.assertIn('sqlmap -u "https://a.com/" --forms', pb)     # готовая команда, форму ищет сам sqlmap
+        self.assertIn("Сеть: http-sql-injection", pb)               # NSE-находка без VULNERABLE дошла до плана
+        self.assertIn("Сеть: http-csrf", pb)
         self.assertIn("```bash", pb)                    # готовый блок команд
         self.assertIn("searchsploit CVE-2021-44228", pb)
         self.assertIn("nuclei -id CVE-2021-44228 -u https://a.com", pb)  # цель подставлена
@@ -643,6 +650,25 @@ class T(unittest.TestCase):
         r = m.check("rate_limit_check", "site.test")
         self.assertTrue(r["rate_limited"])
         self.assertEqual((r["resolved_ip"], r["scheme"], r["mode"]), ("93.184.216.34", "https", "rate_limit_check"))
+
+    def test_nmap_web_findings_and_resilience_surfaced(self):
+        # _nmap_findings: VULNERABLE-находки + веб-NSE без слова VULNERABLE; обычные скрипты (http-title) — мимо
+        h = {"vulns": [{"port": None, "script": "smb-vuln-ms17-010", "output": "VULNERABLE"}],
+             "host_findings": [{"id": "http-title", "output": "Welcome"}],
+             "ports": [{"port": "80/tcp", "findings": [
+                 {"id": "http-sql-injection", "output": "Possible sqli for queries"},
+                 {"id": "http-title", "output": "Home"}]}]}
+        got = [x["script"] for x in agent._nmap_findings(h)]
+        self.assertIn("smb-vuln-ms17-010", got)
+        self.assertIn("http-sql-injection", got)   # без VULNERABLE, но дошла
+        self.assertNotIn("http-title", got)         # безобидный скрипт не попал
+        # сигнал по nmap использует расширенный сбор
+        sig = agent.signals([("nmap", {"host": "1.2.3.4"}, {"hosts": [h]})])
+        self.assertTrue(any("http-sql-injection" in s for s in sig))
+        # resilience: verdict про отсутствие защиты поднимается в сигналы
+        rv = agent.signals([("resilience_check", {"host": "a.com"},
+                             {"verdict": "соединения с неполными заголовками держатся — нет защиты от slowloris"})])
+        self.assertTrue(any("slowloris" in s for s in rv))
 
     def test_cve_intel(self):
         def run(folder, fn, fixture):

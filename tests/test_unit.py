@@ -357,6 +357,7 @@ class T(unittest.TestCase):
         self.assertTrue(agent.wants_active("просканируй порты a.com"))
         self.assertTrue(agent.wants_active("проверь a.com на уязвимости"))
         self.assertTrue(agent.wants_active("Взломай a.com"))      # намерение атаки включает активный режим
+        self.assertTrue(agent.wants_active("вломай demo.testfire.net"))  # опечатка без «з» — тоже активный режим
         self.assertTrue(agent.wants_active("атакуй a.com"))
         self.assertTrue(agent.wants_active("получи список эксплойтов на http://a.com/"))   # через «э»
         self.assertTrue(agent.wants_active("список експлойтов на сайт http://a.com/"))     # через «е» (раскладка пользователя)

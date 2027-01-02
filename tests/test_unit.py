@@ -266,10 +266,15 @@ class T(unittest.TestCase):
                '<port protocol="tcp" portid="80"><state state="open"/><service name="http" product="Apache httpd"/>'
                '<script id="http-vuln-x" output="VULNERABLE: something bad"/></port>'
                '<port protocol="tcp" portid="81"><state state="closed"/></port>'
-               '</ports><os><osmatch name="Linux 3.X" accuracy="95"/></os></host></nmaprun>')
+               '</ports>'
+               '<hostscript><script id="smb-vuln-ms17-010" output="VULNERABLE: Remote Code Execution MS17-010"/></hostscript>'
+               '<os><osmatch name="Linux 3.X" accuracy="95"/></os></host></nmaprun>')
         r = self.nmap().parse("45.33.32.156", xml)
         self.assertEqual([p["port"] for p in r["ports"]], ["22/tcp", "23/tcp", "80/tcp"])  # closed отброшен
-        self.assertEqual([x["script"] for x in r["vulns"]], ["http-vuln-x"])  # vulns — список словарей
+        self.assertEqual([x["script"] for x in r["vulns"]], ["http-vuln-x", "smb-vuln-ms17-010"])  # порт + хост-находка
+        hv = next(x for x in r["vulns"] if x["script"] == "smb-vuln-ms17-010")
+        self.assertIn("Remote Code Execution", hv["output"])  # host-level вывод сохранён в исходном регистре
+        self.assertNotIn("REMOTE CODE EXECUTION", hv["output"])
         self.assertTrue(next(p for p in r["ports"] if p["port"] == "23/tcp")["risky"])
         calls = [("nmap", {"host": "45.33.32.156", "mode": "vulns"}, {**r, "scan_mode": "vulns"})]
         s = " ".join(agent.signals(calls))
@@ -280,6 +285,22 @@ class T(unittest.TestCase):
         self.assertIn("Linux 3.X (95%)", f)
         self.assertIn("VULNERABLE", f)
         self.assertEqual(self.nmap().parse("x", "<nmaprun></nmaprun>")["ports"], [])  # хост не отвечает
+
+    def test_nmap_modes_safety(self):
+        import importlib.util as iu
+        spec = iu.spec_from_file_location("nmmodes", ROOT / "tools/scan/nmap/modes.py")
+        m = iu.module_from_spec(spec); spec.loader.exec_module(m)
+        # Авто-запускаемый vulns — только НЕразрушающий детект: dos/exploit/brute исключены
+        vulns_scripts = m.MODES["vulns"][m.MODES["vulns"].index("--script") + 1]
+        self.assertIn("not (dos or exploit or brute)", vulns_scripts)
+        self.assertNotEqual(vulns_scripts.strip(), "vuln")
+        # per-script таймаут задан во всех запусках → один скрипт не съедает весь бюджет
+        self.assertIn("--script-timeout", m.COMMON)
+        # каждый режим из tool.yaml существует в modes.py (нет «неизвестный режим»)
+        import re as _re
+        yaml = (ROOT / "tools/scan/nmap/tool.yaml").read_text(encoding="utf-8")
+        for name in _re.findall(r"\{name:\s*(\w+),", yaml):
+            self.assertIn(name, m.MODES, f"режим {name} из yaml отсутствует в modes.py")
 
     def test_nmap_one_tool_mode_and_guard(self):
         self.assertEqual([n for n in registry.enabled() if n.startswith("nmap")], ["nmap"])  # один инструмент, не 23

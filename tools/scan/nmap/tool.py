@@ -153,18 +153,18 @@ def parse(target, stdout, stderr=""):
 
         # NSE-скрипты, относящиеся ко всему хосту
         for script in host.findall("hostscript/script"):
+            raw = script.get("output") or ""
+
             host_findings.append({
                 "id": script.get("id"),
-                "output": (script.get("output") or "")[:1000]
+                "output": raw[:1000]
             })
 
-            output = (script.get("output") or "").upper()
-
-            if "VULNERABLE" in output:
+            if "VULNERABLE" in raw.upper():
                 vulns.append({
                     "port": None,
                     "script": script.get("id"),
-                    "output": output[:500]
+                    "output": raw[:500]  # исходный текст находки, не UPPERCASE
                 })
 
         os_matches = []

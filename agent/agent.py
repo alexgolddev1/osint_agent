@@ -581,8 +581,9 @@ def _cve_commands(cid, target, exploits):
     cmds = [f"searchsploit {cid}", f"nuclei -id {cid} -u https://{target}    # неразрушающая проверка, если есть шаблон"]
     for i in [e.split(":")[-1] for e in exploits if e.startswith("exploitdb:")][:3]:
         cmds.append(f"searchsploit -x {i}    # посмотреть эксплойт ExploitDB {i}")
-    if any(e.startswith("metasploit:") for e in exploits):
-        cmds.append(f'msfconsole -q -x "search cve:{short}; info"    # модуль найти, изучить и запускать вручную')
+    # msfconsole — для ЛЮБОЙ CVE: поиск по номеру работает независимо от того, пометил ли Vulners
+    # metasploit-эксплойт; search и info ничего не запускают. Запуск модуля — вручную оператором.
+    cmds.append(f'msfconsole -q -x "search cve:{short}; info"    # модуль найти и изучить; запуск — вручную')
     return cmds
 
 

@@ -34,8 +34,12 @@ def best_cvss(doc):
     return best or None
 
 
+ACTIONABLE_FIRST = ("exploitdb", "metasploit")  # дают готовые команды (searchsploit -x / msfconsole)
+
+
 def exploit_refs(doc):
-    """Из enchantments.dependencies.references собираем эксплойты как 'тип:ID'."""
+    """Из enchantments.dependencies.references собираем эксплойты как 'тип:ID'. Сначала actionable-типы
+    (exploitdb/metasploit) — чтобы их не срезал лимит списка в parse() и по ним всегда строились команды."""
     deps = (doc.get("enchantments") or {}).get("dependencies") or {}
     out = []
     for r in deps.get("references") or []:
@@ -43,6 +47,7 @@ def exploit_refs(doc):
             for i in (r.get("idList") or []):
                 if i:
                     out.append(f"{r['type']}:{i}")
+    out.sort(key=lambda e: ACTIONABLE_FIRST.index(e.split(":", 1)[0]) if e.split(":", 1)[0] in ACTIONABLE_FIRST else len(ACTIONABLE_FIRST))
     return out
 
 

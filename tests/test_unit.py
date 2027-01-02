@@ -404,6 +404,8 @@ class T(unittest.TestCase):
         self.assertIn("https://vulners.com/githubexploit/ABC-123", pb)   # github-PoC → прямой документ Vulners
         self.assertIn("https://vulners.com/kitploit/KITPLOIT:999", pb)   # kitploit → прямой документ Vulners
         self.assertIn("https://vulners.com/cve/CVE-2021-44228", pb)      # сводная страница всех эксплойтов CVE
+        # msfconsole выдаётся для ЛЮБОЙ CVE, даже без metasploit/exploitdb-эксплойта
+        self.assertIn('msfconsole -q -x "search cve:2015-0001', "\n".join(agent._cve_commands("CVE-2015-0001", "x.com", ["githubexploit:Z"])))
         self.assertIn("Что это: Apache Log4j2 JNDI RCE", pb)  # краткое описание CVE
         self.assertIn("Где/компонент: org.apache.logging.log4j:log4j-core", pb)  # затронутый компонент из OSV
         self.assertIn("msfconsole -q -x", pb)           # публичный эксплойт → команда поиска модуля
@@ -618,6 +620,7 @@ class T(unittest.TestCase):
         self.assertTrue(vul["has_exploit"])
         self.assertEqual(vul["exploit_count"], 2)     # redhat не считается эксплойтом
         self.assertEqual(vul["exploit_sources"], ["exploitdb", "metasploit"])
+        self.assertTrue(vul["exploits"][0].startswith("exploitdb"))  # actionable-типы впереди (не срежет лимит)
 
     def test_cve_autonomy_and_guard(self):
         with unittest.mock.patch.object(agent, "run", return_value={"cve": "CVE-2021-44228", "source": "NVD", "cvss": 10.0}):

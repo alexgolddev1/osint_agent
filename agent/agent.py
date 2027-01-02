@@ -719,6 +719,29 @@ def _nmap_findings(h):
     return out
 
 
+def _finding_block(title, что_это=None, extra=(), commands=(), commands_label="Команды (запускаете вы)",
+                   refs=(), impact=None, impact_label="При атаке", починка=None):
+    """Единый формат блока находки в плане: заголовок → Что это → доп. поля → Команды → Ссылки →
+    воздействие (При атаке/Воздействие) → Починка. Пустые части пропускаются; порядок полей общий для
+    всех типов находок (CVE/TLS/сеть/SQLi), меняются только значения и подписи команд/воздействия."""
+    out = [title]
+    if что_это:
+        out.append(f"  - Что это: {что_это}")
+    for label, val in extra:
+        if val:
+            out.append(f"  - {label}: {val}")
+    if commands:
+        body = commands if isinstance(commands, str) else "\n".join(commands)
+        out.append(f"  - {commands_label}:\n```bash\n{body}\n```")
+    if refs:
+        out.append("  - Ссылки: " + "; ".join(refs))
+    if impact:
+        out.append(f"  - {impact_label}: {impact}")
+    if починка:
+        out.append(f"  - Починка: {починка}")
+    return "\n".join(out)
+
+
 def exploit_playbook(calls, translate=None):
     """Из ПОДТВЕРЖДЁННЫХ находок собирает набор инструкций с готовыми к запуску командами: находка →
     команды проверки/PoC (цель уже подставлена) → воздействие → как закрыть. Тул ничего не запускает и не
@@ -763,56 +786,46 @@ def exploit_playbook(calls, translate=None):
         if desc and translate:
             desc = translate(desc)
         where = d.get("packages") or []
-        block = f"**{cid}** — {', '.join(tags) or 'детали в NVD'}\n"
-        if desc:
-            block += f"  - Что это: {desc[:220]}{'…' if len(desc) > 220 else ''}\n"
-        if where:
-            block += f"  - Где/компонент: {join(where, 6)}" + (f" (экосистемы: {join(d.get('ecosystems'), 4)})" if d.get("ecosystems") else "") + "\n"
-        block += f"  - Команды (проверка/PoC, запускаете вы):\n```bash\n{cmds}\n```\n"
-        if refs:
-            block += "  - Ссылки: " + "; ".join(refs) + "\n"
-        block += (f"  - Воздействие: {_cwe(d.get('cwe'))}.\n"
-                  f"  - Починка: обновить службу до версии, где {cid} закрыт, либо применить митигацию вендора.")
-        items.append(block)
+        component = (f"{join(where, 6)}" + (f" (экосистемы: {join(d.get('ecosystems'), 4)})" if d.get("ecosystems") else "")) if where else None
+        items.append(_finding_block(
+            f"**{cid}** — {', '.join(tags) or 'детали в NVD'}",
+            что_это=(f"{desc[:220]}{'…' if len(desc) > 220 else ''}" if desc else None),
+            extra=[("Где/компонент", component)],
+            commands=cmds, commands_label="Команды (проверка/PoC, запускаете вы)",
+            refs=refs,
+            impact=f"{_cwe(d.get('cwe'))}.", impact_label="Воздействие",
+            починка=f"обновить службу до версии, где {cid} закрыт, либо применить митигацию вендора."))
     for host, f in tls[:6]:
         info = _finding_info(f.get("id"))
-        block = f"**TLS: {f.get('id')}** на {host} ({f.get('severity')}) — {f.get('finding', '')[:100]}\n"
-        if info:
-            block += f"  - Что это: {info[0]}\n"
-        block += (f"  - Команды (запускаете вы):\n```bash\n"
-                  f"testssl --severity HIGH {host}\n"
-                  f"openssl s_client -connect {host}:443\n```\n"
-                  f"  - При атаке: {info[1] if info else 'перехват или понижение стойкости зашифрованного трафика (MITM).'}\n"
-                  f"  - Починка: отключить слабый протокол/шифр, оставить TLS 1.2+ с современными наборами.")
-        items.append(block)
+        items.append(_finding_block(
+            f"**TLS: {f.get('id')}** на {host} ({f.get('severity')}) — {f.get('finding', '')[:100]}",
+            что_это=(info[0] if info else None),
+            commands=[f"testssl --severity HIGH {host}", f"openssl s_client -connect {host}:443"],
+            impact=(info[1] if info else "перехват или понижение стойкости зашифрованного трафика (MITM)."),
+            починка="отключить слабый протокол/шифр, оставить TLS 1.2+ с современными наборами."))
     for label, x in net[:8]:
         script = x.get("script")
         port = str(x.get("port") or "").split("/")[0]
         info = _finding_info(script)
         snippet = " ".join((x.get("output") or "").split())[:160]
-        block = f"**Сеть: {script}** на {label} (порт {x.get('port') or 'host'})\n"
-        if info:
-            block += f"  - Что это: {info[0]}\n"
-        elif snippet:
-            block += f"  - Что это: {snippet}\n"
-        block += (f"  - Команды (запускаете вы):\n```bash\n"
-                  f"nmap --script {script}{' -p ' + port if port else ''} {label}\n```\n"
-                  f"  - При атаке: {info[1] if info else 'зависит от службы — см. вывод скрипта выше и описание проверки NSE.'}\n"
-                  f"  - Починка: ограничьте доступ к службе и обновите её.")
-        items.append(block)
+        items.append(_finding_block(
+            f"**Сеть: {script}** на {label} (порт {x.get('port') or 'host'})",
+            что_это=(info[0] if info else (snippet or None)),
+            commands=[f"nmap --script {script}{' -p ' + port if port else ''} {label}"],
+            impact=(info[1] if info else "зависит от службы — см. вывод скрипта выше и описание проверки NSE."),
+            починка="ограничьте доступ к службе и обновите её."))
     for url, f in sqli[:8]:
         where = f.get("form") or f"параметр {f.get('param', '?')}"
         dbms = f" ({f['dbms']})" if f.get("dbms") else ""
-        host = scope_host(url)
-        block = (f"**SQL-инъекция: {where}** на {host} — тест {f.get('test', '')}{dbms}, уверенность {f.get('confidence', '')}\n"
-                 f"  - Что это: в параметр/поле формы подставляется SQL — приложение выполняет его как часть запроса к базе.\n"
-                 f"  - Признак: {f.get('evidence', '')[:200]}\n"
-                 f"  - Команды (проверка/PoC, запускаете вы):\n```bash\n"
-                 f"# неразрушающая проверка (sqlmap сам найдёт форму/параметр), без --dump\n"
-                 f"sqlmap -u \"{url}\" --forms --batch --level=2 --risk=1 --random-agent\n```\n"
-                 f"  - При атаке: чтение/изменение базы (учётные записи, персональные данные), обход аутентификации, иногда выполнение команд на сервере.\n"
-                 f"  - Починка: параметризованные запросы (prepared statements), валидация ввода, минимальные права учётки БД.")
-        items.append(block)
+        items.append(_finding_block(
+            f"**SQL-инъекция: {where}** на {scope_host(url)} — тест {f.get('test', '')}{dbms}, уверенность {f.get('confidence', '')}",
+            что_это="в параметр/поле формы подставляется SQL — приложение выполняет его как часть запроса к базе.",
+            extra=[("Признак", f.get("evidence", "")[:200])],
+            commands=["# неразрушающая проверка (sqlmap сам найдёт форму/параметр), без --dump",
+                      f'sqlmap -u "{url}" --forms --batch --level=2 --risk=1 --random-agent'],
+            commands_label="Команды (проверка/PoC, запускаете вы)",
+            impact="чтение/изменение базы (учётные записи, персональные данные), обход аутентификации, иногда выполнение команд на сервере.",
+            починка="параметризованные запросы (prepared statements), валидация ввода, минимальные права учётки БД."))
     if not items:
         return ""
     return (f"## План проверки и эксплуатации по цели {target} (применение — за оператором)\n"

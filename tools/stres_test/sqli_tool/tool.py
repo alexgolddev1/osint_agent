@@ -286,6 +286,8 @@ def probe_bypass(send, field, base):
     reasons = []
     if redir(rt) and not redir(rf) and not redir(base):
         reasons.append(f"' OR '1'='1 → {rt['status']} {rt.get('location', '')[:60]}, контроль ' OR '1'='2 → {rf['status']}")
+    if rt["status"] >= 500 and base["status"] < 500 and rt["status"] != rf["status"]:
+        reasons.append(f"' OR '1'='1 ломает запрос (HTTP {rt['status']}), обычный вход → {base['status']} — ввод доходит до SQL без экранирования")
     if cookie(rt) and not cookie(rf) and not cookie(base):
         reasons.append("тавтология выдаёт сессионную cookie, контрольный запрос — нет")
     if FAIL_WORDS.search(base["text"]) and FAIL_WORDS.search(rf["text"]) and not FAIL_WORDS.search(rt["text"]):

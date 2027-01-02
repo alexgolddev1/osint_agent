@@ -437,6 +437,17 @@ class T(unittest.TestCase):
         self.assertNotIn("<цель>", fb)
         self.assertIn("Воздействие: CWE-399", fb)
         self.assertNotIn("CWE CWE-399", fb)
+        # сетевые и TLS-находки получают пояснение «Что это» + «При атаке»
+        expl = agent.exploit_playbook([
+            ("nmap", {"host": "1.2.3.4"}, {"hosts": [{"ip": "1.2.3.4", "vulns": [
+                {"port": "80/tcp", "script": "http-slowloris-check", "output": "VULNERABLE: Slowloris DOS"}]}]}),
+            ("tls_audit", {"host": "a.com"}, {"findings": [
+                {"id": "LOGJAM-common_primes", "severity": "HIGH", "finding": "Oakley Group 2"}]}),
+        ])
+        self.assertIn("Что это: Slowloris", expl)
+        self.assertIn("отказ в обслуживании", expl)          # что будет при атаке (сеть)
+        self.assertIn("расшифров", expl)                     # что будет при атаке (TLS/LOGJAM)
+        self.assertIn("nmap --script http-slowloris-check -p 80 1.2.3.4", expl)
         ru = agent.exploit_playbook(calls, translate=lambda t: "РУ: " + t)  # перевод описания
         self.assertIn("Что это: РУ: Apache Log4j2 JNDI RCE", ru)
         fake = lambda messages, **k: {"content": "## Кратко\nтест\n## Выводы\n- тест"}

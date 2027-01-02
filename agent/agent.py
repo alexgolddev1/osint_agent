@@ -183,8 +183,10 @@ def recon(goals, calls, allowed, active, log=None, execute=execute):
             calls.append(("nmap", {"host": scan_ips[0], "mode": "vulns"},
                           execute("nmap", {"host": scan_ips[0], "mode": "vulns"}, allowed)))
         # 4b. веб-аудит хостов с DNS A-записью: там, где nmap отфильтрован, HTTP-инструменты всё равно
-        # отвечают. Только read-only фингерпринт; sqli_audit/resilience_check в авто-режим НЕ попадают —
-        # они интрузивные и запускаются моделью адресно.
+        # отвечают. Фингерпринт read-only; sqli_audit неразрушающий (ищет признаки инъекций, данные
+        # из БД не трогает) — в активном режиме запускаем его по основному хосту, иначе дыры уровня
+        # приложения (SQLi в форме/параметре) не всплывают и отчёт «жалуется только на сервер».
+        # resilience_check (нагрузка) в авто-режим НЕ попадает — запускается моделью адресно.
         web_hosts = []
         for n, a, r in calls:
             if n == "dns" and isinstance(r, dict) and r.get("A"):
@@ -193,8 +195,9 @@ def recon(goals, calls, allowed, active, log=None, execute=execute):
                     web_hosts.append(h)
         web_hosts = web_hosts[:MAX_WEB]
         wave([(t, h) for h in web_hosts for t in ("http_fingerprint", "whatweb")], workers=3)
-        if web_hosts:  # tls_audit медленный (до ~6 мин) — только основной хост
+        if web_hosts:  # tls_audit медленный (до ~6 мин) и sqli_audit интрузивнее — только основной хост
             wave([("tls_audit", web_hosts[0])], workers=1)
+            wave([("sqli_audit", f"https://{web_hosts[0]}/")], workers=1, mode="sqli_scan")
     # 5. найденные CVE (из nmap, Shodan и tls_audit) прогоняем по базам уязвимостей: реальна ли дыра, эксплуатируется ли
     cves = collect_cves(calls)[:MAX_CVES]
     for vtool in ("cve_lookup", "cve_exploited", "cve_epss", "cve_osv", "cve_vulners"):
@@ -348,6 +351,9 @@ def signals(calls):
             severe = [f for f in r.get("findings", []) if f["severity"] in ("HIGH", "CRITICAL")]
             if severe:
                 found.append(f"{v}: аудит TLS нашёл проблемы: " + join([f"{f['id']} ({f['severity']})" for f in severe], 6))
+        if n == "sqli_audit" and r.get("findings"):
+            where = join([f.get("form") or f.get("param", "?") for f in r["findings"]], 6)
+            found.append(f"{scope_host(v)}: {r.get('verdict', 'признаки SQL-инъекции')} — {where}")
         if n == "shodan_internetdb":
             if r.get("vulns_total"):
                 found.append(f"{v}: Shodan указывает {r['vulns_total']} возможных уязвимостей (не подтверждены)")
@@ -473,6 +479,12 @@ def facts(calls):
                         lines.append(f"  - {p['port']} {fd['id']}: {fd['output'][:200]}")
                 for fd in h.get("host_findings", []):
                     lines.append(f"  - {fd['id']}: {fd['output'][:200]}")
+        elif n == "sqli_audit":
+            extra = f"; форм найдено: {r['forms_found']}" if r.get("forms_found") is not None else ""
+            lines.append(f"- **{v}, SQLi ({r.get('mode', '')}):** {r.get('verdict', '')}; запросов: {r.get('requests_sent', '?')}{extra}")
+            for fd in r.get("findings", [])[:10]:
+                where = fd.get("form") or f"параметр {fd.get('param', '?')}"
+                lines.append(f"  - {where}: {fd.get('test', '')}{' ' + fd['dbms'] if fd.get('dbms') else ''} ({fd.get('confidence', '')}) — {fd.get('evidence', '')[:160]}")
         else:
             lines.append(f"- **{v}, {n}:** {clip(r, 600)}")
     for ips_t, hosts in plain_dns.items():
@@ -679,11 +691,13 @@ def exploit_playbook(calls, translate=None):
     эксплуатирует — применение за оператором. Только стандартные публичные инструменты, без нового боевого
     кода. Гейт авторизации — в write_report. translate (если задан) переводит описание CVE на русский."""
     target = _scan_target(calls)
-    cve, tls, net = {}, [], []
+    cve, tls, net, sqli = {}, [], [], []
     for n, a, r in calls:
         if not (isinstance(r, dict) and "error" not in r):
             continue
         v = next(iter(a.values()), "")
+        if n == "sqli_audit":
+            sqli += [(v, f) for f in r.get("findings", [])]
         if n == "cve_lookup":
             d = cve.setdefault(v.upper(), {}); d["cvss"] = r.get("cvss"); d["severity"] = r.get("severity"); d["cwe"] = r.get("cwe") or []
             d["desc"] = d.get("desc") or (r.get("description") or "")
@@ -751,6 +765,19 @@ def exploit_playbook(calls, translate=None):
                   f"nmap --script {script}{' -p ' + port if port else ''} {label}\n```\n"
                   f"  - При атаке: {info[1] if info else 'зависит от службы — см. вывод скрипта выше и описание проверки NSE.'}\n"
                   f"  - Починка: ограничьте доступ к службе и обновите её.")
+        items.append(block)
+    for url, f in sqli[:8]:
+        where = f.get("form") or f"параметр {f.get('param', '?')}"
+        dbms = f" ({f['dbms']})" if f.get("dbms") else ""
+        host = scope_host(url)
+        block = (f"**SQL-инъекция: {where}** на {host} — тест {f.get('test', '')}{dbms}, уверенность {f.get('confidence', '')}\n"
+                 f"  - Что это: в параметр/поле формы подставляется SQL — приложение выполняет его как часть запроса к базе.\n"
+                 f"  - Признак: {f.get('evidence', '')[:200]}\n"
+                 f"  - Команды (проверка/PoC, запускаете вы):\n```bash\n"
+                 f"# неразрушающая проверка (sqlmap сам найдёт форму/параметр), без --dump\n"
+                 f"sqlmap -u \"{url}\" --forms --batch --level=2 --risk=1 --random-agent\n```\n"
+                 f"  - При атаке: чтение/изменение базы (учётные записи, персональные данные), обход аутентификации, иногда выполнение команд на сервере.\n"
+                 f"  - Починка: параметризованные запросы (prepared statements), валидация ввода, минимальные права учётки БД.")
         items.append(block)
     if not items:
         return ""

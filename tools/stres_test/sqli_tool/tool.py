@@ -4,6 +4,10 @@
 ПУБЛИЧНЫЙ IPv4 через dns.google и ходим по закреплённому IP с правильными Host/SNI — чтобы
 локальная (split-horizon) DNS-запись не увела проверку во внутреннюю сеть. Данные из БД не
 выгружаем: только признаки инъекций. Лимиты запросов зашиты и не настраиваются.
+
+Проверяются и GET-параметры URL, и поля HTML-форм (в т.ч. POST, например форма регистрации):
+страница разбирается стандартным html.parser, из каждой формы берутся её поля (скрытые, nonce
+и submit отправляются как есть, чтобы отправка прошла), и инъекции пробуются по одному полю.
 """
 import http.client
 import ipaddress
@@ -13,14 +17,14 @@ import ssl
 import sys
 import time
 import urllib.parse
-from concurrent.futures import ThreadPoolExecutor
+from html.parser import HTMLParser
 
 from common import client as c
 
-THREADS = 3
 REQ_TIMEOUT = 15
-MAX_PARAMS = 8          # не больше стольких параметров проверяем
+MAX_PARAMS = 8          # не больше стольких параметров/полей проверяем
 MAX_REQUESTS = 150      # жёсткий потолок на весь запуск
+MAX_FORMS = 3           # не больше стольких форм со страницы
 SLEEP = 3               # секунд для time-based (одна короткая задержка)
 BODY_LIMIT = 200_000    # байт ответа читаем максимум
 COMPARE = 20_000        # символов сравниваем для boolean-blind
@@ -43,6 +47,8 @@ TIME_PAYLOADS = [
     "' AND SLEEP({})-- -", "' OR SLEEP({})-- -", "\" AND SLEEP({})-- -",
     " AND SLEEP({})", "';SELECT pg_sleep({})-- -", "';WAITFOR DELAY '0:0:{}'-- -",
 ]
+
+SKIP_TYPES = {"submit", "button", "image", "reset", "file", "hidden", "checkbox", "radio"}
 
 _count = 0
 
@@ -137,62 +143,143 @@ def inject(params, i, payload):
     return out
 
 
-def test_error(req, parts, params, i, base):
+# --- разбор HTML-форм ----------------------------------------------------------
+
+class FormParser(HTMLParser):
+    """Собирает формы: action, method и поля (name, value, type). Скрытые поля и submit сохраняем."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.forms = []
+        self._cur = None
+
+    def handle_starttag(self, tag, attrs):
+        a = {k.lower(): (v or "") for k, v in attrs}
+        if tag == "form":
+            self._cur = {"action": a.get("action", ""), "method": (a.get("method") or "get").lower(), "fields": []}
+        elif tag in ("input", "textarea", "select") and self._cur is not None:
+            name = a.get("name")
+            if name:
+                itype = (a.get("type") or ("text" if tag == "input" else tag)).lower()
+                self._cur["fields"].append((name, a.get("value", ""), itype))
+
+    def handle_endtag(self, tag):
+        if tag == "form" and self._cur is not None:
+            self.forms.append(self._cur)
+            self._cur = None
+
+
+def find_forms(text):
+    p = FormParser()
+    try:
+        p.feed(text or "")
+    except Exception:
+        pass
+    if p._cur is not None:          # незакрытый <form> в конце документа
+        p.forms.append(p._cur)
+    # убираем дубли полей внутри формы, сохраняя порядок
+    for f in p.forms:
+        seen, uniq = set(), []
+        for name, val, itype in f["fields"]:
+            if name not in seen:
+                seen.add(name)
+                uniq.append((name, val, itype))
+        f["fields"] = uniq
+    return [f for f in p.forms if f["fields"]][:MAX_FORMS]
+
+
+def benign(name, value, itype):
+    """Безопасное значение поля для «чистой» отправки формы, если своё значение не задано."""
+    if value:
+        return value
+    n = (name or "").lower()
+    if itype == "email" or "email" in n or "mail" in n:
+        return "osint-probe@example.com"
+    if itype in ("number", "range") or "phone" in n or "tel" in n or "age" in n:
+        return "1"
+    if itype == "url" or "url" in n or "site" in n:
+        return "https://example.com"
+    if itype == "password" or "pass" in n:
+        return "OsintProbe123!"
+    return "osint"
+
+
+def resolve_action(action, base_path, host):
+    """Путь действия формы относительно базовой страницы. Для формы на ЧУЖОМ хосте возвращает None."""
+    action = (action or "").strip()
+    if not action:
+        return base_path or "/"
+    if action.startswith(("http://", "https://")):
+        p = urllib.parse.urlsplit(action)
+        if (p.hostname or "").lower() != (host or "").lower():
+            return None
+        return (p.path or "/") + (("?" + p.query) if p.query else "")
+    if action.startswith("//"):                      # protocol-relative
+        p = urllib.parse.urlsplit("http:" + action)
+        if (p.hostname or "").lower() != (host or "").lower():
+            return None
+        return (p.path or "/") + (("?" + p.query) if p.query else "")
+    if action.startswith("/"):
+        return action
+    base_dir = base_path.rsplit("/", 1)[0] if "/" in (base_path or "") else ""
+    return (base_dir + "/" + action) if base_dir else "/" + action
+
+
+# --- тесты поля через обобщённый «отправитель» ---------------------------------
+# send(suffix) → отправляет запрос, где к проверяемому полю/параметру добавлен suffix,
+# и возвращает ответ fetch() (или None при ошибке сети). Так error/boolean/time-тесты
+# одинаково работают и для GET-параметров, и для POST-полей форм.
+
+def probe_error(send, field, base):
     for payload in QUOTES:
-        qs = rebuild(parts, inject(params, i, payload))
-        r = req(qs)
+        r = send(payload)
         if not r:
             continue
         dbms, frag = db_error(r["text"], base["text"])
         if dbms:
-            return {"param": params[i][0], "test": "error_based", "dbms": dbms,
+            return {"param": field, "test": "error_based", "dbms": dbms,
                     "payload": payload, "confidence": "высокая", "evidence": frag}
     return None
 
 
-def test_boolean(req, parts, params, i, base):
+def probe_boolean(send, field, base):
     for true_p, false_p in TRUE_FALSE:
-        rt = req(rebuild(parts, inject(params, i, true_p)))
-        rf = req(rebuild(parts, inject(params, i, false_p)))
+        rt = send(true_p)
+        rf = send(false_p)
         if not rt or not rf:
             continue
         sim_true = similarity(base["text"], rt["text"])
         sim_false = similarity(base["text"], rf["text"])
-        # true-условие возвращает почти базовую страницу, false — заметно отличается
         if sim_true >= 0.95 and sim_true - sim_false >= 0.1 and rt["status"] == base["status"]:
-            return {"param": params[i][0], "test": "boolean_blind", "payload": true_p,
-                    "confidence": "средняя",
+            return {"param": field, "test": "boolean_blind", "payload": true_p, "confidence": "средняя",
                     "evidence": f"sim(true)={sim_true:.2f}, sim(false)={sim_false:.2f}"}
     return None
 
 
-def test_time(req, parts, params, i, baseline_rtt):
-    for tmpl in TIME_PAYLOADS:
+def probe_time(send, field, baseline_rtt, templates=TIME_PAYLOADS):
+    for tmpl in templates:
         payload = tmpl.format(SLEEP)
-        r = req(rebuild(parts, inject(params, i, payload)))
+        r = send(payload)
         if r and r["elapsed"] >= baseline_rtt + SLEEP * 0.8:
-            # подтверждаем повтором, чтобы отсеять случайную задержку сети
-            r2 = req(rebuild(parts, inject(params, i, payload)))
+            r2 = send(payload)           # подтверждаем повтором, чтобы отсеять случайную задержку сети
             if r2 and r2["elapsed"] >= baseline_rtt + SLEEP * 0.8:
-                return {"param": params[i][0], "test": "time_blind", "payload": payload,
-                        "confidence": "высокая",
+                return {"param": field, "test": "time_blind", "payload": payload, "confidence": "высокая",
                         "evidence": f"задержка {r['elapsed']:.1f}s при базовом RTT {baseline_rtt:.2f}s"}
     return None
 
 
-def test_union(req, parts, params, i, base):
+def probe_union(send, field, base):
     last_ok = 0
     for n in range(1, 13):
-        r = req(rebuild(parts, inject(params, i, f"' ORDER BY {n}-- -")))
+        r = send(f"' ORDER BY {n}-- -")
         if not r:
             break
         dbms, _ = db_error(r["text"], base["text"])
-        changed = r["status"] >= 500 or dbms
-        if changed:
+        if r["status"] >= 500 or dbms:
             break
         last_ok = n
     if 0 < last_ok < 12:
-        return {"param": params[i][0], "test": "union_probe", "confidence": "средняя",
+        return {"param": field, "test": "union_probe", "confidence": "средняя",
                 "evidence": f"ORDER BY проходит до {last_ok} — вероятно столько колонок"}
     return None
 
@@ -210,6 +297,85 @@ def test_headers(req_headers, base):
         if dbms:
             findings.append({"param": f"header:{header}", "test": "header_injection", "dbms": dbms,
                              "confidence": "высокая", "evidence": frag})
+    return findings
+
+
+def run_probes(send, field, base, baseline_rtt, mode, time_templates=TIME_PAYLOADS):
+    """Гоняет по полю нужные для режима тесты, возвращает первую находку (или None)."""
+    if mode in ("sqli_scan", "sqli_error_based", "sqli_forms"):
+        f = probe_error(send, field, base)
+        if f:
+            return f
+    if mode in ("sqli_scan", "sqli_boolean_blind", "sqli_forms"):
+        f = probe_boolean(send, field, base)
+        if f:
+            return f
+    if mode in ("sqli_scan", "sqli_time_blind", "sqli_forms"):
+        f = probe_time(send, field, baseline_rtt, time_templates)
+        if f:
+            return f
+    if mode == "sqli_union_probe":
+        f = probe_union(send, field, base)
+        if f:
+            return f
+    if mode == "sqli_order_by":
+        f = probe_error(send, field, base)
+        if f:
+            f["test"] = "order_by"
+            return f
+    return None
+
+
+def audit_forms(mode, ip, tls, host, port, base_path, base_page, notes):
+    """Ищет формы на странице и неразрушающе тестирует их поля (GET и POST)."""
+    forms = find_forms(base_page.get("text", ""))
+    if not forms:
+        notes.append("форм на странице не найдено — для проверки формы укажите URL страницы с формой")
+        return []
+    findings = []
+    # в авто-режиме time-тест по формам сокращаем (формы отправляются целиком — бережём бюджет запросов)
+    time_templates = TIME_PAYLOADS if mode == "sqli_forms" else TIME_PAYLOADS[:2]
+    fields_cap = MAX_PARAMS if mode == "sqli_forms" else 4
+
+    for form in forms:
+        method = "POST" if form["method"] == "post" else "GET"
+        action_path = resolve_action(form["action"], base_path, host)
+        if action_path is None:
+            continue                                    # форма на чужой хост — вне области
+        dflt = [(n, benign(n, v, t)) for n, v, t in form["fields"]]
+        targets = [n for n, v, t in form["fields"] if t not in SKIP_TYPES][:fields_cap]
+        if not targets:
+            continue
+
+        def make_send(field):
+            def send(suffix):
+                pairs = [(k, (v + suffix) if k == field else v) for k, v in dflt]
+                try:
+                    if method == "POST":
+                        return fetch(ip, tls, host, action_path, port=port, method="POST",
+                                     body=urllib.parse.urlencode(pairs),
+                                     headers={"Content-Type": "application/x-www-form-urlencoded"})
+                    q = urllib.parse.urlencode(pairs)
+                    path = action_path.split("?", 1)[0] + (("?" + q) if q else "")
+                    return fetch(ip, tls, host, path, port=port)
+                except (OSError, ssl.SSLError, http.client.HTTPException, RuntimeError):
+                    return None
+            return send
+
+        form_base = make_send(targets[0])("")           # чистая отправка формы — базовый ответ
+        if not form_base:
+            continue
+        baseline_rtt = form_base["elapsed"]
+        label = f"{method} {action_path.split('?', 1)[0]}"
+        for field in targets:
+            try:
+                f = run_probes(make_send(field), field, form_base, baseline_rtt, mode, time_templates)
+            except RuntimeError:
+                notes.append("достигнут лимит запросов, проверка форм остановлена")
+                return findings
+            if f:
+                f["form"] = label
+                findings.append(f)
     return findings
 
 
@@ -245,8 +411,8 @@ def audit(mode, url):
 
     if mode == "sqli_headers_check":
         findings += test_headers(req_headers, base)
-    elif not params:
-        notes.append("в URL нет параметров запроса — для этого режима укажите ссылку с параметрами, например ?id=1")
+    elif mode == "sqli_forms":
+        findings += audit_forms(mode, ip, tls, host, port, path, base, notes)
     else:
         # базовый RTT для time-based: медиана нескольких обычных запросов
         rtts = []
@@ -256,32 +422,29 @@ def audit(mode, url):
                 rtts.append(r["elapsed"])
         baseline_rtt = sorted(rtts)[len(rtts) // 2] if rtts else base["elapsed"]
 
-        for i in range(len(params)):
+        if params:
+            for i in range(len(params)):
+                field = params[i][0]
+
+                def make_send(idx):
+                    return lambda suffix: req(rebuild(parts, inject(params, idx, suffix)))
+
+                try:
+                    f = run_probes(make_send(i), field, base, baseline_rtt, mode)
+                except RuntimeError:
+                    notes.append("достигнут лимит запросов, проверка остановлена")
+                    break
+                if f:
+                    findings.append(f)
+        elif mode in ("sqli_scan",):
+            notes.append("в URL нет параметров запроса — проверяю формы на странице")
+
+        # в авто-режиме вдобавок ищем и тестируем формы (в т.ч. POST, например регистрацию)
+        if mode == "sqli_scan":
             try:
-                if mode in ("sqli_scan", "sqli_error_based"):
-                    f = test_error(req, parts, params, i, base)
-                    if f:
-                        findings.append(f)
-                if mode in ("sqli_scan", "sqli_boolean_blind"):
-                    f = test_boolean(req, parts, params, i, base)
-                    if f:
-                        findings.append(f)
-                if mode in ("sqli_scan", "sqli_time_blind"):
-                    f = test_time(req, parts, params, i, baseline_rtt)
-                    if f:
-                        findings.append(f)
-                if mode == "sqli_union_probe":
-                    f = test_union(req, parts, params, i, base)
-                    if f:
-                        findings.append(f)
-                if mode == "sqli_order_by":
-                    f = test_error(req, parts, params, i, base)  # ошибка при порче сортировки
-                    if f:
-                        f["test"] = "order_by"
-                        findings.append(f)
+                findings += audit_forms(mode, ip, tls, host, port, path, base, notes)
             except RuntimeError:
-                notes.append("достигнут лимит запросов, проверка остановлена")
-                break
+                notes.append("достигнут лимит запросов, проверка форм остановлена")
 
     high = any(f["confidence"] == "высокая" for f in findings)
     verdict = ("вероятна SQL-инъекция" if high else
@@ -291,6 +454,7 @@ def audit(mode, url):
     return {
         "target": url, "resolved_ip": ip, "scheme": parts.scheme, "mode": mode,
         "params_tested": [k for k, _ in params],
+        "forms_found": len(find_forms(base.get("text", ""))) if mode in ("sqli_scan", "sqli_forms") else None,
         "findings": findings,
         "requests_sent": _count,
         "verdict": verdict,

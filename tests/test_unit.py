@@ -388,7 +388,8 @@ class T(unittest.TestCase):
         self.assertIn(("http_fingerprint", "a.com", None), seen)               # веб-фингерпринт — только названной цели
         self.assertIn(("whatweb", "a.com", None), seen)
         self.assertIn(("tls_audit", "a.com", None), seen)
-        self.assertFalse([s for s in seen if s[0] in ("sqli_audit", "resilience_check")])  # интрузивные — НЕ в авто-режиме
+        self.assertIn(("sqli_audit", "https://a.com/", "sqli_scan"), seen)  # неразрушающий аудит приложения — в авто-режиме
+        self.assertFalse([s for s in seen if s[0] == "resilience_check"])   # нагрузочный — НЕ в авто-режиме
 
         # Пассивное исследование: поддомены раскапываются (read-only), активных инструментов нет.
         seen.clear()
@@ -408,9 +409,14 @@ class T(unittest.TestCase):
             ("cve_vulners", {"cve": "CVE-2021-44228"}, {"has_exploit": True, "exploits": ["metasploit:MSF:EXPLOIT-X", "exploitdb:EDB-ID:50590", "githubexploit:ABC-123", "kitploit:KITPLOIT:999"]}),
             ("cve_osv", {"cve": "CVE-2021-44228"}, {"affected_packages": ["org.apache.logging.log4j:log4j-core"], "ecosystems": ["Maven"], "summary": "Log4Shell"}),
             ("tls_audit", {"host": "a.com"}, {"findings": [{"id": "ROBOT", "severity": "HIGH", "finding": "vulnerable"}]}),
+            ("sqli_audit", {"url": "https://a.com/"}, {"verdict": "вероятна SQL-инъекция", "findings": [
+                {"param": "email", "test": "error_based", "dbms": "MySQL", "confidence": "высокая",
+                 "evidence": "SQL syntax error", "form": "POST /register"}]}),
         ]
         pb = agent.exploit_playbook(calls)
         self.assertIn("CVE-2021-44228", pb)
+        self.assertIn("SQL-инъекция: POST /register", pb)           # находка формы в плейбуке
+        self.assertIn('sqlmap -u "https://a.com/" --forms', pb)     # готовая команда, форму ищет сам sqlmap
         self.assertIn("```bash", pb)                    # готовый блок команд
         self.assertIn("searchsploit CVE-2021-44228", pb)
         self.assertIn("nuclei -id CVE-2021-44228 -u https://a.com", pb)  # цель подставлена
@@ -592,6 +598,35 @@ class T(unittest.TestCase):
         clean.resolve = lambda host: "93.184.216.34"
         clean.fetch = lambda *a, **k: {"status": 200, "len": 2, "text": "ok", "elapsed": 0.1, "server": "x"}
         self.assertEqual(clean.audit("sqli_headers_check", "http://site.test/")["verdict"], "признаков SQL-инъекции не найдено")
+
+        # разбор HTML-форм: скрытое поле и submit сохраняются, action/method читаются
+        forms = m.find_forms('<form action="/register" method="POST">'
+                             '<input name="email" type="email">'
+                             '<input type="hidden" name="nonce" value="abc">'
+                             '<input type="submit" name="go" value="ok"></form>')
+        self.assertEqual(len(forms), 1)
+        self.assertEqual(forms[0]["method"], "post")
+        self.assertEqual([n for n, _, _ in forms[0]["fields"]], ["email", "nonce", "go"])
+
+        # error-based SQLi в POST-поле формы (например форма регистрации)
+        fm = self.load("stres_test/sqli_tool")
+        fm.resolve = lambda host: "93.184.216.34"
+        page = ('<html><form action="/register" method="post">'
+                '<input name="email" type="email">'
+                '<input type="submit" name="go"></form></html>')
+
+        def fake_form(ip, tls, host, path, port=None, method="GET", body=None, headers=None, **kw):
+            import urllib.parse as up
+            probe = up.unquote_plus(body or "") + path
+            text = ("check the manual that corresponds to your MySQL server" if "'" in probe else page)
+            return {"status": 200, "len": len(text), "text": text, "elapsed": 0.1, "server": "nginx"}
+
+        fm.fetch = fake_form
+        rf = fm.audit("sqli_forms", "https://site.test/")
+        self.assertEqual(rf["forms_found"], 1)
+        self.assertTrue(any(f["test"] == "error_based" and f["param"] == "email"
+                            and f.get("form", "").startswith("POST") for f in rf["findings"]))
+        self.assertEqual(rf["verdict"], "вероятна SQL-инъекция")
 
     def test_resilience_logic_and_guard(self):
         m = self.load("stres_test/resilience_tool")

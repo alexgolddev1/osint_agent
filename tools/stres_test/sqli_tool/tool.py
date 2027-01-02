@@ -6,8 +6,10 @@
 выгружаем: только признаки инъекций. Лимиты запросов зашиты и не настраиваются.
 
 Проверяются и GET-параметры URL, и поля HTML-форм (в т.ч. POST, например форма регистрации):
-страница разбирается стандартным html.parser, из каждой формы берутся её поля (скрытые, nonce
-и submit отправляются как есть, чтобы отправка прошла), и инъекции пробуются по одному полю.
+страница разбирается стандартным html.parser, из каждой формы берутся её поля. Инъекции
+пробуются по одному полю; остальные поля (включая скрытые ID и nonce/CSRF) отправляются как
+есть, чтобы запрос прошёл. Скрытые поля с данными (slug, symbol, id) тоже инъектируются —
+кроме токенов/nonce/CSRF, которые сервер требует дословно.
 """
 import http.client
 import ipaddress
@@ -58,6 +60,21 @@ TIME_PAYLOADS = [
 ]
 
 SKIP_TYPES = {"submit", "button", "image", "reset", "file", "hidden", "checkbox", "radio"}
+
+# Имена скрытых полей, которые НЕ инъектируем: их нужно слать дословно (иначе запрос
+# отклонят целиком), и данных в них обычно нет — это защита от CSRF/сессии/капчи.
+TOKENISH = re.compile(
+    r"csrf|xsrf|token|nonce|authenticity|captcha|session|viewstate|eventvalidation|"
+    r"antiforgery|formkey|wpnonce|__req|__ncforminfo|^sid$|^ts$|signature|hmac|hash",
+    re.I,
+)
+
+
+def tokenish_value(value):
+    """Похоже на длинный случайный токен (hex/base64) — такое поле не инъектируем."""
+    v = (value or "").strip()
+    return len(v) >= 24 and bool(re.fullmatch(r"[A-Za-z0-9_\-+/=.]+", v))
+
 
 _count = 0
 
@@ -472,7 +489,16 @@ def audit_forms(mode, ip, tls, host, port, base_path, base_page, notes, meta=Non
     for action_path, form in forms[:MAX_FORMS]:
         method = "POST" if form["method"] == "post" else "GET"
         dflt = [(n, benign(n, v, t)) for n, v, t in form["fields"]]
-        targets = [n for n, v, t in form["fields"] if t not in SKIP_TYPES][:fields_cap]
+        targets = [n for n, v, t in form["fields"] if t not in SKIP_TYPES]
+        # Скрытые поля часто несут ID/символы/slug, уходящие прямо в SQL (напр. save/remove
+        # по ключу exchange+slug+symbol). Их тоже пробуем — но не токены/nonce/CSRF: те шлём
+        # дословно через dflt, иначе сервер отклонит весь запрос. Инъектируем по одному,
+        # остальные поля остаются валидными, так что ввод доходит до запроса.
+        for n, v, t in form["fields"]:
+            if t == "hidden" and n and n not in targets \
+                    and not TOKENISH.search(n) and not tokenish_value(v):
+                targets.append(n)
+        targets = targets[:fields_cap]
         if not targets:
             continue
 

@@ -663,6 +663,38 @@ class T(unittest.TestCase):
         self.assertIn("форма приняла инъекцию", byp[0]["evidence"])
         self.assertEqual(byp[0]["confidence"], "высокая")
 
+        # скрытое поле с данными (slug/symbol/id) инъектируется, а токен/nonce/CSRF — нет:
+        # те отправляются дословно, иначе сервер отклонит запрос и признак не проявится.
+        hd = self.load("stres_test/sqli_tool")
+        hd.resolve = lambda host: "93.184.216.34"
+        unit_page = ('<html><form action="/market-units" method="post">'
+                     '<input type="hidden" name="action" value="save">'
+                     '<input type="hidden" name="source_slug" value="cheems-pet">'
+                     '<input type="hidden" name="csrf_token" value="a9f3b2c7d1e5f8a0b4c6d2e9f1a3">'
+                     '<input name="units" value="0.001">'
+                     '<input type="submit" name="go"></form></html>')
+        seen_fields = {}
+
+        def fake_units(ip, tls, host, path, port=None, method="GET", body=None, headers=None, **kw):
+            import urllib.parse as up
+            vals = dict(up.parse_qsl(body or "", keep_blank_values=True))
+            for k, v in vals.items():
+                seen_fields.setdefault(k, set()).add(v)
+            # SQL-ошибка только если инъекция дошла до source_slug
+            inj = "'" in (vals.get("source_slug", ""))
+            text = ("check the manual that corresponds to your MySQL server" if inj else unit_page)
+            return {"status": 200, "len": len(text), "text": text, "elapsed": 0.1,
+                    "server": "openresty", "location": "", "set_cookie": ""}
+
+        hd.fetch = fake_units
+        rh = hd.audit("sqli_forms", "https://site.test/market-units")
+        self.assertTrue(any(f["param"] == "source_slug" for f in rh["findings"]), rh["findings"])
+        # csrf-токен слали ТОЛЬКО дословно — без кавычек инъекции
+        self.assertTrue(all("'" not in v for v in seen_fields.get("csrf_token", set())),
+                        seen_fields.get("csrf_token"))
+        # токен не тестировали как поле инъекции
+        self.assertFalse(any(f["param"] == "csrf_token" for f in rh["findings"]))
+
         # обход сайта: форму логина находим по ССЫЛКЕ с главной (не только на стартовой странице)
         cr = self.load("stres_test/sqli_tool")
         cr.resolve = lambda host: "93.184.216.34"
